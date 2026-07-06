@@ -7,6 +7,15 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { loadServiceAuthSecret, saveServiceAuthSecret, type ServiceAuthSecret } from './auth-store'
 import { getCurrentUserSid } from '@uruhalushia/sparkle-native'
+import {
+  parseServiceLog,
+  parseWindowsServiceQueryStatus,
+  serviceCommandErrorMessage,
+  serviceCommandOutput,
+  serviceCommandReportedNotInstalled,
+  shouldProbeServiceApiAfterStatusCommandFailure,
+  type ServiceStatusState
+} from './status'
 
 let keyManager: KeyManager | null = null
 const execFilePromise = promisify(execFile)
@@ -149,61 +158,6 @@ function isUserCancelledError(error: unknown): boolean {
   )
 }
 
-interface ServiceLogEntry {
-  msg?: string
-  message?: string
-  error?: string
-  status?: {
-    state?: string
-    error?: string
-  }
-}
-
-function parseServiceLog(output: string): ServiceLogEntry | null {
-  let last: ServiceLogEntry | null = null
-  let lines: string[] = []
-
-  for (const line of output.split(/\r?\n/)) {
-    if (line.trim() === '{') {
-      lines = [line]
-      continue
-    }
-    if (lines.length === 0) continue
-
-    lines.push(line)
-    if (line.trim() !== '}') continue
-
-    try {
-      last = JSON.parse(lines.join('\n')) as ServiceLogEntry
-    } catch {
-      // ignore non-service JSON fragments from command wrappers
-    }
-    lines = []
-  }
-
-  return last
-}
-
-function serviceCommandOutput(value: unknown): string {
-  if (typeof value === 'object' && value) {
-    const output = value as { stdout?: unknown; stderr?: unknown }
-    if (output.stdout != null || output.stderr != null) {
-      return [String(output.stdout ?? ''), String(output.stderr ?? '')].join('\n')
-    }
-  }
-  return value instanceof Error ? value.message : String(value)
-}
-
-function serviceCommandErrorMessage(error: unknown): string {
-  const entry = parseServiceLog(serviceCommandOutput(error))
-  const message = entry?.msg ?? entry?.message
-  const detail = entry?.status?.error ?? entry?.error
-  if (message && detail && message !== detail) {
-    return `${message}：${detail}`
-  }
-  return detail || message || (error instanceof Error ? error.message : String(error))
-}
-
 async function getAuthorizedPrincipalArgs(): Promise<string[]> {
   if (process.platform === 'win32') {
     const sid = getCurrentUserSid()
@@ -340,9 +294,57 @@ export async function restartService(): Promise<void> {
   }
 }
 
-export async function serviceStatus(): Promise<
-  'running' | 'stopped' | 'not-installed' | 'paused' | 'unknown' | 'need-init'
-> {
+async function queryWindowsServiceStatus(): Promise<ServiceStatusState> {
+  if (process.platform !== 'win32') {
+    return 'unknown'
+  }
+
+  try {
+    const { stdout, stderr } = await execFilePromise('sc.exe', ['query', 'SparkleService'])
+    return parseWindowsServiceQueryStatus(`${stdout}\n${stderr}`)
+  } catch (error) {
+    return parseWindowsServiceQueryStatus(serviceCommandOutput(error))
+  }
+}
+
+function isServiceApiAuthError(error: unknown): boolean {
+  return (
+    error instanceof ServiceAPIError &&
+    error.status !== undefined &&
+    [401, 403, 409, 503].includes(error.status)
+  )
+}
+
+function isServiceAccessDeniedError(error: unknown): boolean {
+  const errorMsg = error instanceof Error ? error.message : String(error)
+  return (
+    errorMsg.includes('EACCES') ||
+    errorMsg.includes('permission denied') ||
+    errorMsg.includes('access is denied')
+  )
+}
+
+async function probeServiceApiStatus(): Promise<ServiceStatusState> {
+  try {
+    await ping()
+    try {
+      await test()
+      return 'running'
+    } catch (error) {
+      if (isServiceApiAuthError(error)) {
+        return 'need-init'
+      }
+      return 'unknown'
+    }
+  } catch (error) {
+    if (isServiceAccessDeniedError(error)) {
+      return 'need-init'
+    }
+    return 'stopped'
+  }
+}
+
+export async function serviceStatus(): Promise<ServiceStatusState> {
   const execPath = servicePath()
 
   try {
@@ -350,36 +352,23 @@ export async function serviceStatus(): Promise<
     if (parseServiceLog(`${stdout}\n${stderr}`)?.status?.state === 'not-installed') {
       return 'not-installed'
     }
-    try {
-      await ping()
-      try {
-        await test()
-        return 'running'
-      } catch (error) {
-        if (
-          error instanceof ServiceAPIError &&
-          error.status !== undefined &&
-          [401, 403, 409, 503].includes(error.status)
-        ) {
-          return 'need-init'
-        }
-        return 'unknown'
-      }
-    } catch (e) {
-      const errorMsg = e instanceof Error ? e.message : String(e)
-      if (
-        errorMsg.includes('EACCES') ||
-        errorMsg.includes('permission denied') ||
-        errorMsg.includes('access is denied')
-      ) {
-        return 'need-init'
-      }
-      return 'stopped'
-    }
+    return await probeServiceApiStatus()
   } catch (error) {
-    if (parseServiceLog(serviceCommandOutput(error))?.status?.state === 'not-installed') {
+    if (serviceCommandReportedNotInstalled(error)) {
       return 'not-installed'
     }
+    if (!shouldProbeServiceApiAfterStatusCommandFailure(error)) {
+      return 'unknown'
+    }
+
+    const scmStatus = await queryWindowsServiceStatus()
+    if (scmStatus !== 'running' && scmStatus !== 'unknown') {
+      return scmStatus
+    }
+    if (scmStatus === 'running') {
+      return await probeServiceApiStatus()
+    }
+
     return 'unknown'
   }
 }
