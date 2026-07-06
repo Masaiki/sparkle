@@ -131,6 +131,8 @@ jobs:
         env:
           npm_config_arch: ${{ matrix.arch }}
           npm_config_target_arch: ${{ matrix.arch }}
+          SPARKLE_CORE_SIGNING_PRIVATE_KEY: ${{ secrets.SPARKLE_CORE_SIGNING_PRIVATE_KEY }}
+          SPARKLE_REQUIRE_CORE_SIGNATURE: '1'
         shell: bash
         run: |
           case "${{ matrix.os }}-${{ matrix.arch }}" in

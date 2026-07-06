@@ -4,6 +4,7 @@ import path from 'path'
 import zlib from 'zlib'
 import { extract } from 'tar'
 import { execSync } from 'child_process'
+import { writeCoreSignatureFromEnv } from './core-signing'
 
 const cwd = process.cwd()
 const TEMP_DIR = path.join(cwd, 'node_modules/.temp')
@@ -218,9 +219,13 @@ async function resolveSidecar(binInfo: SidecarInfo) {
           .on('error', onError)
       })
     }
+    const sigPath = writeCoreSignatureFromEnv(sidecarPath)
+    if (sigPath) {
+      console.log(`[INFO]: "${name}" signature written to "${sigPath}"`)
+    }
   } catch (err) {
-    // 需要删除文件
-    fs.rmSync(sidecarPath)
+    fs.rmSync(sidecarPath, { force: true })
+    fs.rmSync(`${sidecarPath}.sig`, { force: true })
     throw err
   } finally {
     fs.rmSync(tempDir, { recursive: true })
