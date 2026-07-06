@@ -18,9 +18,15 @@ import { copyFileSync, writeFileSync } from 'fs'
 import { execWithElevation } from '../utils/elevation'
 import {
   createDeleteElevateTaskArgs,
+  isInstallServiceBinaryCommand,
+  isRemoveServiceBinaryCommand,
   isSetupFirewallRulesCommand,
   setupFirewallRulesCommandArg
 } from './elevated-commands'
+import {
+  installServiceBinaryForCurrentInstall,
+  removeServiceBinaryForCurrentInstall
+} from '../service/install-binary'
 
 const execFilePromise = promisify(execFile)
 
@@ -84,6 +90,18 @@ export function runElevatedHelperCommandIfNeeded(): boolean {
 
   if (isSetupFirewallRulesCommand(process.argv)) {
     setupFirewallRulesForCurrentInstall()
+    app.exit(0)
+    return true
+  }
+
+  if (isInstallServiceBinaryCommand(process.argv)) {
+    installServiceBinaryForCurrentInstall()
+    app.exit(0)
+    return true
+  }
+
+  if (isRemoveServiceBinaryCommand(process.argv)) {
+    removeServiceBinaryForCurrentInstall()
     app.exit(0)
     return true
   }

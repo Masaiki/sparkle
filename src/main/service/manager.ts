@@ -1,4 +1,3 @@
-import { servicePath } from '../utils/dirs'
 import { execWithElevation } from '../utils/elevation'
 import { KeyManager, type KeyPair, computeKeyId } from './key'
 import { initServiceAPI, getServiceAxios, ping, test, ServiceAPIError } from './api'
@@ -16,6 +15,12 @@ import {
   shouldProbeServiceApiAfterStatusCommandFailure,
   type ServiceStatusState
 } from './status'
+import {
+  ensureServiceBinaryInstalled,
+  removeInstalledServiceBinary,
+  serviceControlPath,
+  serviceInstallPath
+} from './install-binary'
 
 let keyManager: KeyManager | null = null
 const execFilePromise = promisify(execFile)
@@ -208,7 +213,7 @@ async function waitForServiceReady(timeoutMs = 15000): Promise<void> {
 export async function initService(): Promise<void> {
   const currentKeyManager = await initKeyManager()
   const secret = await ensurePersistedServiceAuth(currentKeyManager)
-  const execPath = servicePath()
+  const execPath = serviceControlPath()
 
   try {
     const principalArgs = await getAuthorizedPrincipalArgs()
@@ -230,9 +235,9 @@ export async function initService(): Promise<void> {
 }
 
 export async function installService(): Promise<void> {
-  const execPath = servicePath()
-
   try {
+    await ensureServiceBinaryInstalled()
+    const execPath = serviceInstallPath()
     await execWithElevation(execPath, ['service', 'install'])
   } catch (error) {
     if (isUserCancelledError(error)) {
@@ -243,7 +248,7 @@ export async function installService(): Promise<void> {
 }
 
 export async function uninstallService(): Promise<void> {
-  const execPath = servicePath()
+  const execPath = serviceControlPath()
 
   try {
     await execWithElevation(execPath, ['service', 'uninstall'])
@@ -253,10 +258,16 @@ export async function uninstallService(): Promise<void> {
     }
     throw new Error(`服务卸载失败：${serviceCommandErrorMessage(error)}`)
   }
+
+  try {
+    await removeInstalledServiceBinary()
+  } catch (error) {
+    throw new Error(`服务已卸载，但清理服务安装文件失败：${serviceCommandErrorMessage(error)}`)
+  }
 }
 
 export async function startService(): Promise<void> {
-  const execPath = servicePath()
+  const execPath = serviceControlPath()
 
   try {
     await execWithElevation(execPath, ['service', 'start'])
@@ -269,7 +280,7 @@ export async function startService(): Promise<void> {
 }
 
 export async function stopService(): Promise<void> {
-  const execPath = servicePath()
+  const execPath = serviceControlPath()
 
   try {
     await execWithElevation(execPath, ['service', 'stop'])
@@ -282,7 +293,7 @@ export async function stopService(): Promise<void> {
 }
 
 export async function restartService(): Promise<void> {
-  const execPath = servicePath()
+  const execPath = serviceControlPath()
 
   try {
     await execWithElevation(execPath, ['service', 'restart'])
@@ -345,7 +356,7 @@ async function probeServiceApiStatus(): Promise<ServiceStatusState> {
 }
 
 export async function serviceStatus(): Promise<ServiceStatusState> {
-  const execPath = servicePath()
+  const execPath = serviceControlPath()
 
   try {
     const { stdout, stderr } = await execFilePromise(execPath, ['service', 'status'])
