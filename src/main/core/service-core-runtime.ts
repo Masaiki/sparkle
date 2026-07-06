@@ -4,6 +4,7 @@ import { mainWindow } from '..'
 import { floatingWindow } from '../resolve/floatingWindow'
 import {
   getAxios,
+  setCoreApiModeOverride,
   startMihomoConnections,
   startMihomoLogs,
   startMihomoMemory,
@@ -27,11 +28,18 @@ import {
 import { shouldSkipServiceUnavailableFallback } from '../service/fallback'
 import { appendAppLog, setMihomoLogSource } from '../utils/log'
 import { showNotification } from '../utils/notification'
+import {
+  createServiceUnavailableFallbackPatch,
+  type ServiceUnavailableCoreAction
+} from './core-permission-policy'
 
 interface ServiceCoreRuntimeOptions {
   notifyCoreLog: (source: ServiceCoreEvent) => void
   resetDirectCoreRetry: () => void
   startCore: (detached?: boolean) => Promise<Promise<void>[]>
+  startDirectCore: (detached?: boolean) => Promise<Promise<void>[]>
+  getServiceUnavailableCoreAction: () => ServiceUnavailableCoreAction
+  relaunchWithElevateTask: () => void
 }
 
 export function createServiceCoreRuntime(options: ServiceCoreRuntimeOptions) {
@@ -130,13 +138,39 @@ export function createServiceCoreRuntime(options: ServiceCoreRuntimeOptions) {
     detached: boolean,
     reason: unknown
   ): Promise<Promise<void>[]> {
-    await appendAppLog(`[Manager]: Service unavailable, fallback to elevated core, ${reason}\n`)
+    const action = options.getServiceUnavailableCoreAction()
+    await appendAppLog(
+      `[Manager]: Service unavailable, core fallback action: ${action}, ${reason}\n`
+    )
     stopEventHandlers()
-    await patchAppConfig({ corePermissionMode: 'elevated' })
-    mainWindow?.webContents.send('appConfigUpdated')
-    floatingWindow?.webContents.send('appConfigUpdated')
-    void showNotification({ title: '服务不可用，已切换到非服务模式' })
-    return options.startCore(detached)
+
+    switch (action) {
+      case 'start-direct':
+        setCoreApiModeOverride('direct')
+        void showNotification({ title: '服务不可用，已临时切换到非服务内核' })
+        return options.startDirectCore(detached)
+      case 'relaunch-elevated':
+        try {
+          options.relaunchWithElevateTask()
+          return new Promise<Promise<void>[]>(() => {})
+        } catch (error) {
+          void showNotification({
+            title: '提权启动失败',
+            body: `服务不可用，且无法通过 sparkle-run 启动\n${error}`,
+            variant: 'danger'
+          })
+          throw error
+        }
+      case 'stay-service': {
+        const message = '系统服务不可用，已保持服务模式。请启动或重新安装系统服务。'
+        void showNotification({
+          title: '系统服务不可用',
+          body: message,
+          variant: 'danger'
+        })
+        throw new Error(message)
+      }
+    }
   }
 
   async function fallbackUnavailableServiceModes(reason: unknown): Promise<void> {
@@ -162,34 +196,33 @@ export function createServiceCoreRuntime(options: ServiceCoreRuntimeOptions) {
       stopServiceSysproxyEventStream()
     }
 
-    await patchAppConfig({
-      ...(useServiceCore ? { corePermissionMode: 'elevated' as const } : {}),
-      ...(useServiceSysProxy && sysProxy
-        ? {
-            sysProxy: {
-              ...sysProxy,
-              settingMode: 'exec' as const,
-              guard: false,
-              guardNotify: false
-            }
-          }
-        : {}),
-      ...(useServiceDNS ? { autoSetDNSMode: 'exec' as const } : {})
-    })
+    const configPatch = createServiceUnavailableFallbackPatch({
+      corePermissionMode,
+      sysProxy,
+      autoSetDNSMode
+    }) as Partial<AppConfig>
+    const shouldPatchConfig = Object.keys(configPatch).length > 0
 
-    mainWindow?.webContents.send('appConfigUpdated')
-    floatingWindow?.webContents.send('appConfigUpdated')
+    if (shouldPatchConfig) {
+      await patchAppConfig(configPatch)
+      mainWindow?.webContents.send('appConfigUpdated')
+      floatingWindow?.webContents.send('appConfigUpdated')
+    }
 
     try {
       if (useServiceCore) {
-        const promises = await options.startCore()
+        const promises = await fallbackToElevatedCore(false, reason)
         await Promise.all(promises)
         mainWindow?.webContents.send('core-started')
       }
-      void showNotification({ title: '服务不可用，已切换到非服务模式' })
+      if (!useServiceCore && shouldPatchConfig) {
+        void showNotification({ title: '服务不可用，已切换到非服务模式' })
+      }
     } finally {
-      mainWindow?.webContents.reload()
-      floatingWindow?.webContents.reload()
+      if (shouldPatchConfig) {
+        mainWindow?.webContents.reload()
+        floatingWindow?.webContents.reload()
+      }
     }
   }
 

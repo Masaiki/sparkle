@@ -16,7 +16,8 @@ import {
   startMihomoMemory,
   patchMihomoConfig,
   mihomoGroups,
-  getAxios
+  getAxios,
+  setCoreApiModeOverride
 } from './mihomoApi'
 import { readFile, rm, writeFile } from 'fs/promises'
 import { mainWindow } from '..'
@@ -30,7 +31,7 @@ import {
   startCore as startServiceCore,
   stopCore as stopServiceCore,
   isServiceConnectionError,
-  isServiceUnavailableError,
+  isServiceUnavailableError
 } from '../service/api'
 import { serviceStatus } from '../service/manager'
 import { clearAppUpdateServiceFallbackPause, getServiceFallbackPolicy } from '../service/fallback'
@@ -46,6 +47,7 @@ import { stopChildProcess } from './process-control'
 import { recoverDNS, setPublicDNS, startNetworkDetectionController } from './network'
 import { checkProfile } from './profile-check'
 import { shouldCheckProfileInApp } from './profile-check-policy'
+import { serviceUnavailableCoreAction } from './core-permission-policy'
 import {
   createCoreEnvironment,
   createCoreSpawnArgs,
@@ -57,6 +59,8 @@ import {
 } from './startup-chain'
 import { createServiceCoreRuntime } from './service-core-runtime'
 import { createServiceCoreLaunchProfile } from './service-core-profile'
+import { checkElevateTaskSync, runElevateTaskSync, writeElevateTaskParamsSync } from '../sys/misc'
+import { isRunningAsAdminSync } from '../utils/elevation'
 
 const ctlParam = process.platform === 'win32' ? '-ext-ctl-pipe' : '-ext-ctl-unix'
 
@@ -70,12 +74,25 @@ const directCoreState = {
   logLineBuffer: ''
 }
 
+let forceDirectCoreOnce = false
+
 const serviceCoreRuntime = createServiceCoreRuntime({
   notifyCoreLog,
   resetDirectCoreRetry: () => {
     directCoreState.retry = 10
   },
-  startCore: (detached) => startCore(detached)
+  startCore: (detached) => startCore(detached),
+  startDirectCore: (detached) => startDirectCoreFallback(detached),
+  getServiceUnavailableCoreAction: () =>
+    serviceUnavailableCoreAction({
+      isAdmin: isRunningAsAdminSync(),
+      elevateTaskExists: checkElevateTaskSync()
+    }),
+  relaunchWithElevateTask: () => {
+    writeElevateTaskParamsSync()
+    runElevateTaskSync()
+    app.exit()
+  }
 })
 
 type CoreLogNotification = AppNotificationPayload & {
@@ -212,6 +229,12 @@ async function startMihomoApiStreams(): Promise<void> {
   directCoreState.retry = 10
 }
 
+function startDirectCoreFallback(detached = false): Promise<Promise<void>[]> {
+  forceDirectCoreOnce = true
+  setCoreApiModeOverride('direct')
+  return startCore(detached)
+}
+
 async function completeCoreInitialization(logLevel?: LogLevel): Promise<void> {
   const tasks: Promise<unknown>[] = [
     delay(100).then(() => {
@@ -339,7 +362,10 @@ export async function startCore(detached = false): Promise<Promise<void>[]> {
   const controlledMihomoConfig = await getControledMihomoConfig()
   const { 'log-level': logLevel, tun } = controlledMihomoConfig
   const { current } = await getProfileConfig()
-  const useServiceCore = corePermissionMode === 'service' && !detached
+  const forceDirectCore = forceDirectCoreOnce
+  forceDirectCoreOnce = false
+  const useServiceCore = corePermissionMode === 'service' && !detached && !forceDirectCore
+  setCoreApiModeOverride(corePermissionMode === 'service' && !useServiceCore ? 'direct' : null)
 
   let corePath: string
   try {
@@ -353,7 +379,7 @@ export async function startCore(detached = false): Promise<Promise<void>[]> {
   }
 
   await generateProfile()
-  if (shouldCheckProfileInApp(corePermissionMode, detached)) {
+  if (shouldCheckProfileInApp(forceDirectCore ? 'elevated' : corePermissionMode, detached)) {
     await checkProfile()
   }
   let serviceCoreRunning = false

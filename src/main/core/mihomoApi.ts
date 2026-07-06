@@ -9,6 +9,11 @@ import { floatingWindow } from '../resolve/floatingWindow'
 import { mihomoIpcPath, serviceIpcPath } from '../utils/dirs'
 import { publishMihomoLog } from '../utils/log'
 import { createSignedServiceAxios, getServiceAuthHeaders } from '../service/api'
+import {
+  resolveCoreApiMode,
+  type CoreApiModeOverride,
+  type CorePermissionMode
+} from './core-permission-policy'
 
 let axiosIns: AxiosInstance = null!
 let mihomoTrafficWs: WebSocket | null = null
@@ -24,6 +29,7 @@ let mihomoConnectionsWs: WebSocket | null = null
 let connectionsRetry = 10
 let connectionsReconnectTimer: NodeJS.Timeout | null = null
 let axiosMode: 'direct' | 'service' | null = null
+let coreApiModeOverride: CoreApiModeOverride = null
 const wsReconnectDelay = 1000
 
 function isWebSocketActive(ws: WebSocket | null): boolean {
@@ -40,7 +46,7 @@ function closeWebSocket(ws: WebSocket): void {
 
 export const getAxios = async (force: boolean = false): Promise<AxiosInstance> => {
   const { corePermissionMode = 'elevated' } = await getAppConfig()
-  const nextMode = corePermissionMode === 'service' ? 'service' : 'direct'
+  const nextMode = resolveCoreApiMode(corePermissionMode, coreApiModeOverride)
   const currentSocketPath = nextMode === 'service' ? serviceIpcPath() : mihomoIpcPath()
   const currentBaseURL =
     nextMode === 'service' ? 'http://localhost/core/controller' : 'http://localhost'
@@ -81,9 +87,14 @@ export const getAxios = async (force: boolean = false): Promise<AxiosInstance> =
   return axiosIns
 }
 
+export function setCoreApiModeOverride(mode: CoreApiModeOverride): void {
+  coreApiModeOverride = mode
+}
+
 const mihomoWs = async (path: string): Promise<WebSocket> => {
   const { corePermissionMode = 'elevated' } = await getAppConfig()
-  if (corePermissionMode !== 'service') {
+  const mode = resolveCoreApiMode(corePermissionMode as CorePermissionMode, coreApiModeOverride)
+  if (mode !== 'service') {
     return new WebSocket(`ws+unix:${mihomoIpcPath()}:${path}`)
   }
 
