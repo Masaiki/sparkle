@@ -16,6 +16,11 @@ import {
 } from '../utils/dirs'
 import { copyFileSync, writeFileSync } from 'fs'
 import { execWithElevation } from '../utils/elevation'
+import {
+  createDeleteElevateTaskArgs,
+  isSetupFirewallRulesCommand,
+  setupFirewallRulesCommandArg
+} from './elevated-commands'
 
 export function getFilePath(
   ext: string[],
@@ -59,12 +64,30 @@ export async function openUWPTool(): Promise<void> {
 
 export async function setupFirewall(): Promise<void> {
   if (process.platform === 'win32') {
-    setupFirewallRules([
-      { name: 'mihomo', applicationPath: mihomoCorePath('mihomo') },
-      { name: 'mihomo-alpha', applicationPath: mihomoCorePath('mihomo-alpha') },
-      { name: 'Sparkle', applicationPath: exePath() }
-    ])
+    await execWithElevation(exePath(), [setupFirewallRulesCommandArg])
   }
+}
+
+export function setupFirewallRulesForCurrentInstall(): void {
+  setupFirewallRules([
+    { name: 'mihomo', applicationPath: mihomoCorePath('mihomo') },
+    { name: 'mihomo-alpha', applicationPath: mihomoCorePath('mihomo-alpha') },
+    { name: 'Sparkle', applicationPath: exePath() }
+  ])
+}
+
+export function runElevatedHelperCommandIfNeeded(): boolean {
+  if (process.platform !== 'win32') {
+    return false
+  }
+
+  if (isSetupFirewallRulesCommand(process.argv)) {
+    setupFirewallRulesForCurrentInstall()
+    app.exit(0)
+    return true
+  }
+
+  return false
 }
 
 export function setNativeTheme(theme: 'system' | 'light' | 'dark'): void {
@@ -138,11 +161,9 @@ export async function createElevateTask(): Promise<void> {
 }
 
 export async function deleteElevateTask(): Promise<void> {
-  try {
-    execSync(`%SystemRoot%\\System32\\schtasks.exe /delete /tn "sparkle-run" /f`)
-  } catch {
-    // ignore
-  }
+  if (!(await checkElevateTask())) return
+
+  await execWithElevation('schtasks.exe', createDeleteElevateTaskArgs())
 }
 
 export async function checkElevateTask(): Promise<boolean> {

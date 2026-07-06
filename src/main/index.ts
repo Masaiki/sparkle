@@ -24,8 +24,13 @@ import { handleDeepLink } from './resolve/deepLink'
 import { initAppQuitLifecycle } from './resolve/appLifecycle'
 import { showNotification } from './utils/notification'
 import { appendAppLog } from './utils/log'
+import { runElevatedHelperCommandIfNeeded } from './sys/misc'
 
 export { setNotQuitDialog } from './resolve/appLifecycle'
+
+if (runElevatedHelperCommandIfNeeded()) {
+  process.exit(0)
+}
 
 let quitTimeout: NodeJS.Timeout | null = null
 export let mainWindow: BrowserWindow | null = null
