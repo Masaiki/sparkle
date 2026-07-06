@@ -3,6 +3,7 @@ import path from 'path'
 import { promisify } from 'util'
 import { getAppConfig, getProfileConfig } from '../config'
 import { mihomoCorePath, mihomoTestDir, mihomoWorkConfigPath } from '../utils/dirs'
+import { createProfileCheckErrorMessage } from './profile-check-error'
 
 export async function checkProfile(): Promise<void> {
   const { core = 'mihomo', diffWorkDir = false, safePaths = [] } = await getAppConfig()
@@ -25,15 +26,13 @@ export async function checkProfile(): Promise<void> {
       { env }
     )
   } catch (error) {
-    if (error instanceof Error && 'stdout' in error) {
-      const { stdout } = error as { stdout: string }
-      const errorLines = stdout
-        .split('\n')
-        .filter((line) => line.includes('level=error'))
-        .map((line) => line.split('level=error')[1])
-      throw new Error(`Profile Check Failed:\n${errorLines.join('\n')}`)
-    } else {
-      throw error
-    }
+    const output = error as { stdout?: unknown; stderr?: unknown }
+    throw new Error(
+      createProfileCheckErrorMessage({
+        stdout: output.stdout == null ? '' : String(output.stdout),
+        stderr: output.stderr == null ? '' : String(output.stderr),
+        fallback: error instanceof Error ? error.message : String(error)
+      })
+    )
   }
 }

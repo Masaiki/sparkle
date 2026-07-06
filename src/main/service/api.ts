@@ -376,6 +376,7 @@ export const getCoreStatus = async (): Promise<Record<string, unknown>> => {
 
 export interface ServiceCoreLaunchProfile {
   core_path?: string
+  core_sig_path?: string
   args?: string[]
   safe_paths?: string[]
   env?: Record<string, string | undefined>

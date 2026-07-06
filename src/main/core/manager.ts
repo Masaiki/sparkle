@@ -31,7 +31,6 @@ import {
   stopCore as stopServiceCore,
   isServiceConnectionError,
   isServiceUnavailableError,
-  type ServiceCoreLaunchProfile
 } from '../service/api'
 import { serviceStatus } from '../service/manager'
 import { clearAppUpdateServiceFallbackPause, getServiceFallbackPolicy } from '../service/fallback'
@@ -46,6 +45,7 @@ import { createCoreHookWaiter, createCoreStartupHook } from './startupHook'
 import { stopChildProcess } from './process-control'
 import { recoverDNS, setPublicDNS, startNetworkDetectionController } from './network'
 import { checkProfile } from './profile-check'
+import { shouldCheckProfileInApp } from './profile-check-policy'
 import {
   createCoreEnvironment,
   createCoreSpawnArgs,
@@ -56,6 +56,7 @@ import {
   isUpdaterFinishedLog
 } from './startup-chain'
 import { createServiceCoreRuntime } from './service-core-runtime'
+import { createServiceCoreLaunchProfile } from './service-core-profile'
 
 const ctlParam = process.platform === 'win32' ? '-ext-ctl-pipe' : '-ext-ctl-unix'
 
@@ -352,7 +353,9 @@ export async function startCore(detached = false): Promise<Promise<void>[]> {
   }
 
   await generateProfile()
-  await checkProfile()
+  if (shouldCheckProfileInApp(corePermissionMode, detached)) {
+    await checkProfile()
+  }
   let serviceCoreRunning = false
   if (useServiceCore) {
     try {
@@ -409,16 +412,16 @@ export async function startCore(detached = false): Promise<Promise<void>[]> {
   })
 
   if (useServiceCore) {
-    const serviceProfile: ServiceCoreLaunchProfile = {
-      core_path: corePath,
+    const serviceProfile = createServiceCoreLaunchProfile({
+      corePath,
       args: spawnArgs,
-      safe_paths: safePaths,
+      safePaths,
       env,
-      mihomo_cpu_priority: mihomoCpuPriority,
-      log_path: coreLogPath(),
-      save_logs: saveLogs,
-      max_log_file_size_mb: maxLogFileSizeMB
-    }
+      priority: mihomoCpuPriority,
+      logPath: coreLogPath(),
+      saveLogs,
+      maxLogFileSizeMB
+    })
 
     await appendAppLog(`[Manager]: Core permission mode: service\n`)
     serviceCoreRuntime.resumeAutoResume()
