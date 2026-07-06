@@ -1,55 +1,53 @@
 import { is } from '@electron-toolkit/utils'
 import { app } from 'electron'
-import { execSync, spawn } from 'child_process'
-import { existsSync, writeFileSync } from 'fs'
+import { spawn } from 'child_process'
 import iconv from 'iconv-lite'
-import path from 'path'
-import { exePath, taskDir } from '../utils/dirs'
-import { createElevateTaskSync } from './misc'
+import { exePath } from '../utils/dirs'
+import { checkElevateTaskSync, runElevateTaskSync, writeElevateTaskParamsSync } from './misc'
 import { showNotification } from '../utils/notification'
+import { isRunningAsAdminSync } from '../utils/elevation'
+import {
+  shouldExitAfterElevateTaskAttempt,
+  shouldRelaunchWithElevateTask
+} from './windows-startup-policy'
 
-export function ensureWindowsElevatedStartup(
-  corePermissionMode: string | undefined,
-  exitApp: () => void
-): void {
-  if (
-    process.platform !== 'win32' ||
-    is.dev ||
-    process.argv.includes('noadmin') ||
-    corePermissionMode === 'service'
-  ) {
+export function ensureWindowsElevatedStartup(exitApp: () => void): void {
+  if (process.platform !== 'win32' || is.dev) {
     return
   }
 
+  const shouldRelaunch = shouldRelaunchWithElevateTask({
+    platform: process.platform,
+    isDev: false,
+    isAdmin: isRunningAsAdminSync(),
+    elevateTaskExists: checkElevateTaskSync()
+  })
+
+  if (!shouldRelaunch) {
+    return
+  }
+
+  let elevateTaskStarted = false
   try {
-    createElevateTaskSync()
-  } catch (createError) {
+    writeElevateTaskParamsSync()
+    runElevateTaskSync()
+    elevateTaskStarted = true
+  } catch (error) {
+    let errorStr = `${error}`
     try {
-      writeFileSync(
-        path.join(taskDir(), 'param.txt'),
-        process.argv.slice(1).length > 0 ? process.argv.slice(1).join(' ') : 'empty'
-      )
-      if (!existsSync(path.join(taskDir(), 'sparkle-run.exe'))) {
-        throw new Error('sparkle-run.exe not found')
-      }
-      execSync('%SystemRoot%\\System32\\schtasks.exe /run /tn sparkle-run')
-    } catch (error) {
-      let createErrorStr = `${createError}`
-      let errorStr = `${error}`
-      try {
-        createErrorStr = iconv.decode((createError as { stderr: Buffer }).stderr, 'gbk')
-        errorStr = iconv.decode((error as { stderr: Buffer }).stderr, 'gbk')
-      } catch {
-        // ignore
-      }
-      void showNotification({
-        title: '首次启动请以管理员权限运行',
-        body: `首次启动请以管理员权限运行\n${createErrorStr}\n${errorStr}`,
-        variant: 'danger'
-      })
-    } finally {
-      exitApp()
+      errorStr = iconv.decode((error as { stderr: Buffer }).stderr, 'gbk')
+    } catch {
+      // ignore
     }
+    void showNotification({
+      title: '提权启动失败',
+      body: `已检测到提权配置，但无法通过 sparkle-run 启动\n${errorStr}`,
+      variant: 'danger'
+    })
+  }
+
+  if (shouldExitAfterElevateTaskAttempt(elevateTaskStarted)) {
+    exitApp()
   }
 }
 

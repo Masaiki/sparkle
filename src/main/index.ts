@@ -92,7 +92,7 @@ function runStartupTask(name: string, task: Promise<unknown>): void {
   })
 }
 
-ensureWindowsElevatedStartup(syncConfig.corePermissionMode, exitApp)
+ensureWindowsElevatedStartup(exitApp)
 
 const gotTheLock = app.requestSingleInstanceLock()
 

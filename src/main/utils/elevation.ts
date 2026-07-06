@@ -9,16 +9,20 @@ const execFilePromise = promisify(execFile)
 
 let isAdminCached: boolean | null = null
 
-async function isRunningAsAdmin(): Promise<boolean> {
+export function isRunningAsAdminSync(): boolean {
+  try {
+    return nativeIsRunningAsAdmin()
+  } catch {
+    return false
+  }
+}
+
+export async function isRunningAsAdmin(): Promise<boolean> {
   if (isAdminCached !== null) {
     return isAdminCached
   }
 
-  try {
-    isAdminCached = nativeIsRunningAsAdmin()
-  } catch {
-    isAdminCached = false
-  }
+  isAdminCached = isRunningAsAdminSync()
   return isAdminCached
 }
 

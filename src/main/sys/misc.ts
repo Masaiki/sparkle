@@ -22,6 +22,8 @@ import {
   setupFirewallRulesCommandArg
 } from './elevated-commands'
 
+const execFilePromise = promisify(execFile)
+
 export function getFilePath(
   ext: string[],
   title = '选择订阅文件',
@@ -57,7 +59,6 @@ export function openFile(type: 'profile' | 'override', id: string, ext?: 'yaml' 
 }
 
 export async function openUWPTool(): Promise<void> {
-  const execFilePromise = promisify(execFile)
   const uwpToolPath = path.join(resourcesDir(), 'files', 'enableLoopback.exe')
   await execFilePromise(uwpToolPath)
 }
@@ -141,13 +142,6 @@ function prepareElevateTaskFile(): string {
   return taskFilePath
 }
 
-export function createElevateTaskSync(): void {
-  const taskFilePath = prepareElevateTaskFile()
-  execSync(
-    `%SystemRoot%\\System32\\schtasks.exe /create /tn "sparkle-run" /xml "${taskFilePath}" /f`
-  )
-}
-
 export async function createElevateTask(): Promise<void> {
   const taskFilePath = prepareElevateTaskFile()
   await execWithElevation('schtasks.exe', [
@@ -166,13 +160,31 @@ export async function deleteElevateTask(): Promise<void> {
   await execWithElevation('schtasks.exe', createDeleteElevateTaskArgs())
 }
 
-export async function checkElevateTask(): Promise<boolean> {
+export async function deleteElevateTaskWithoutElevation(): Promise<void> {
+  if (!checkElevateTaskSync()) return
+
+  await execFilePromise('schtasks.exe', createDeleteElevateTaskArgs())
+}
+
+export function checkElevateTaskSync(): boolean {
   try {
     execSync(`%SystemRoot%\\System32\\schtasks.exe /query /tn "sparkle-run"`, { stdio: 'pipe' })
     return true
   } catch {
     return false
   }
+}
+
+export async function checkElevateTask(): Promise<boolean> {
+  return checkElevateTaskSync()
+}
+
+export function writeElevateTaskParamsSync(args: string[] = process.argv.slice(1)): void {
+  writeFileSync(path.join(taskDir(), 'param.txt'), args.length > 0 ? args.join(' ') : 'empty')
+}
+
+export function runElevateTaskSync(): void {
+  execSync('%SystemRoot%\\System32\\schtasks.exe /run /tn sparkle-run')
 }
 
 export function resetAppConfig(): void {

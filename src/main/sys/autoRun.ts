@@ -1,5 +1,7 @@
 import { exePath, homeDir, taskDir } from '../utils/dirs'
-import { execWithElevation } from '../utils/elevation'
+import { execWithElevation, isRunningAsAdmin } from '../utils/elevation'
+import { createElevateTask, deleteElevateTaskWithoutElevation } from './misc'
+import { createWindowsAutoRunTaskXml, shouldCreateElevatedAutoRun } from './windows-startup-policy'
 import { mkdir, readFile, rm, writeFile } from 'fs/promises'
 import { execFile } from 'child_process'
 import { existsSync } from 'fs'
@@ -7,52 +9,78 @@ import { promisify } from 'util'
 import path from 'path'
 
 const appName = 'sparkle'
+const execFilePromise = promisify(execFile)
 
-const taskXml = `<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <Triggers>
-    <LogonTrigger>
-      <Enabled>true</Enabled>
-      <Delay>PT3S</Delay>
-    </LogonTrigger>
-  </Triggers>
-  <Principals>
-    <Principal id="Author">
-      <LogonType>InteractiveToken</LogonType>
-      <RunLevel>HighestAvailable</RunLevel>
-    </Principal>
-  </Principals>
-  <Settings>
-    <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <AllowHardTerminate>false</AllowHardTerminate>
-    <StartWhenAvailable>false</StartWhenAvailable>
-    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
-    <IdleSettings>
-      <StopOnIdleEnd>false</StopOnIdleEnd>
-      <RestartOnIdle>false</RestartOnIdle>
-    </IdleSettings>
-    <AllowStartOnDemand>true</AllowStartOnDemand>
-    <Enabled>true</Enabled>
-    <Hidden>false</Hidden>
-    <RunOnlyIfIdle>false</RunOnlyIfIdle>
-    <WakeToRun>false</WakeToRun>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>3</Priority>
-  </Settings>
-  <Actions Context="Author">
-    <Exec>
-      <Command>"${path.join(taskDir(), `sparkle-run.exe`)}"</Command>
-      <Arguments>"${exePath()}"</Arguments>
-    </Exec>
-  </Actions>
-</Task>
-`
+function commandOutput(error: unknown): string {
+  const maybeOutput = error as { stdout?: unknown; stderr?: unknown; message?: unknown }
+  return [maybeOutput.stdout, maybeOutput.stderr, maybeOutput.message]
+    .filter(
+      (value): value is string | Buffer => typeof value === 'string' || Buffer.isBuffer(value)
+    )
+    .map((value) => value.toString())
+    .join('\n')
+}
+
+function taskNotFound(error: unknown): boolean {
+  const normalized = commandOutput(error).toLowerCase()
+  return (
+    normalized.includes('cannot find the file specified') ||
+    normalized.includes('the system cannot find the file specified') ||
+    normalized.includes('does not exist') ||
+    normalized.includes('找不到') ||
+    normalized.includes('不存在')
+  )
+}
+
+function windowsAutoRunTaskXml(elevated: boolean): string {
+  return createWindowsAutoRunTaskXml({
+    appPath: exePath(),
+    taskRunnerPath: path.join(taskDir(), 'sparkle-run.exe'),
+    elevated
+  })
+}
+
+async function createWindowsAutoRunTask(elevated: boolean): Promise<void> {
+  const taskFilePath = path.join(taskDir(), `${appName}.xml`)
+  await writeFile(taskFilePath, Buffer.from(`\ufeff${windowsAutoRunTaskXml(elevated)}`, 'utf-16le'))
+  const args = ['/create', '/tn', appName, '/xml', taskFilePath, '/f']
+
+  try {
+    await execFilePromise('schtasks.exe', args)
+  } catch (error) {
+    if (!elevated) {
+      throw error
+    }
+    await execWithElevation('schtasks.exe', args)
+  }
+}
+
+async function deleteWindowsAutoRunTask(): Promise<void> {
+  const args = ['/delete', '/tn', appName, '/f']
+
+  try {
+    await execFilePromise('schtasks.exe', args)
+  } catch (error) {
+    if (taskNotFound(error)) return
+
+    await execWithElevation('schtasks.exe', args)
+  }
+}
+
+async function preparePlainWindowsAutoRun(): Promise<void> {
+  try {
+    await deleteElevateTaskWithoutElevation()
+  } catch (error) {
+    throw new Error(
+      `无法切换为普通权限自启动，请先在提权状态中取消提权配置：${
+        error instanceof Error ? error.message : String(error)
+      }`
+    )
+  }
+}
 
 export async function checkAutoRun(): Promise<boolean> {
   if (process.platform === 'win32') {
-    const execFilePromise = promisify(execFile)
     try {
       const { stdout } = await execFilePromise('schtasks.exe', ['/query', '/tn', `${appName}`])
       return stdout.includes(appName)
@@ -62,7 +90,6 @@ export async function checkAutoRun(): Promise<boolean> {
   }
 
   if (process.platform === 'darwin') {
-    const execFilePromise = promisify(execFile)
     const { stdout } = await execFilePromise('osascript', [
       '-e',
       `tell application "System Events" to get the name of every login item`
@@ -78,19 +105,15 @@ export async function checkAutoRun(): Promise<boolean> {
 
 export async function enableAutoRun(): Promise<void> {
   if (process.platform === 'win32') {
-    const taskFilePath = path.join(taskDir(), `${appName}.xml`)
-    await writeFile(taskFilePath, Buffer.from(`\ufeff${taskXml}`, 'utf-16le'))
-    await execWithElevation('schtasks.exe', [
-      '/create',
-      '/tn',
-      `${appName}`,
-      '/xml',
-      `${taskFilePath}`,
-      '/f'
-    ])
+    const elevated = shouldCreateElevatedAutoRun(await isRunningAsAdmin())
+    if (elevated) {
+      await createElevateTask()
+    } else {
+      await preparePlainWindowsAutoRun()
+    }
+    await createWindowsAutoRunTask(elevated)
   }
   if (process.platform === 'darwin') {
-    const execFilePromise = promisify(execFile)
     await execFilePromise('osascript', [
       '-e',
       `tell application "System Events" to make login item at end with properties {path:"${exePath().split('.app')[0]}.app", hidden:false}`
@@ -123,10 +146,9 @@ Categories=Utility;
 
 export async function disableAutoRun(): Promise<void> {
   if (process.platform === 'win32') {
-    await execWithElevation('schtasks.exe', ['/delete', '/tn', `${appName}`, '/f'])
+    await deleteWindowsAutoRunTask()
   }
   if (process.platform === 'darwin') {
-    const execFilePromise = promisify(execFile)
     await execFilePromise('osascript', [
       '-e',
       `tell application "System Events" to delete login item "${exePath().split('.app')[0].replace('/Applications/', '')}"`
