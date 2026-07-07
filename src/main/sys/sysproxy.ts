@@ -15,6 +15,7 @@ import {
 import type { ServiceSysproxyEvent } from '../service/api'
 import { appendAppLog } from '../utils/log'
 import { showNotification } from '../utils/notification'
+import { createSysproxyDisableArgs, createSysproxyRegistryArgs } from './sysproxy-commands'
 
 let defaultBypass: string[]
 let triggerSysProxyTimer: NodeJS.Timeout | null = null
@@ -23,7 +24,7 @@ let lastSysproxyGuardNotificationKey = ''
 let unsubscribeSysproxyGuardEvents: (() => void) | null = null
 
 function registryArgs(useRegistry: boolean): string[] {
-  return process.platform === 'win32' && useRegistry ? ['--use-registry'] : []
+  return createSysproxyRegistryArgs(useRegistry)
 }
 
 export async function triggerSysProxy(
@@ -171,7 +172,7 @@ async function disableSysProxy(onlyActiveDevice: boolean, useRegistry = false): 
   const { settingMode = 'exec' } = sysProxy
   const execFilePromise = promisify(execFile)
   const disableWithExec = (): Promise<unknown> =>
-    execFilePromise(servicePath(), ['sysproxy', 'disable', ...registryArgs(useRegistry)])
+    execFilePromise(servicePath(), createSysproxyDisableArgs(useRegistry))
 
   if (settingMode === 'service') {
     try {
@@ -238,7 +239,7 @@ export function disableSysProxySync(useRegistry = false): void {
   if (process.platform !== 'win32') return
 
   try {
-    execFileSync(servicePath(), ['disable', ...registryArgs(useRegistry)], {
+    execFileSync(servicePath(), createSysproxyDisableArgs(useRegistry), {
       stdio: 'ignore',
       timeout: 5000
     })
