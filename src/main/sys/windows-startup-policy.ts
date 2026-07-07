@@ -7,6 +7,15 @@ interface RelaunchWithElevateTaskOptions {
   elevateTaskExists: boolean
 }
 
+type WindowsAutoRunOperation = 'enable' | 'disable'
+type LegacyWindowsAutoRunTaskCleanupAction = 'none' | 'delete' | 'delete-with-elevation'
+
+interface LegacyWindowsAutoRunTaskCleanupOptions {
+  operation: WindowsAutoRunOperation
+  isAdmin: boolean
+  legacyTaskExists: boolean
+}
+
 const windowsAutoRunRegistryKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
 const windowsAutoRunRegistryValueName = 'sparkle'
 
@@ -40,8 +49,18 @@ export function shouldRelaunchWithElevateTask({
   return platform === 'win32' && !isDev && !isAdmin && elevateTaskExists
 }
 
-export function shouldCleanupLegacyWindowsAutoRunTask(isAdmin: boolean): boolean {
-  return isAdmin
+export function getLegacyWindowsAutoRunTaskCleanupAction({
+  operation,
+  isAdmin,
+  legacyTaskExists
+}: LegacyWindowsAutoRunTaskCleanupOptions): LegacyWindowsAutoRunTaskCleanupAction {
+  if (!legacyTaskExists) {
+    return 'none'
+  }
+  if (isAdmin) {
+    return 'delete'
+  }
+  return operation === 'disable' ? 'delete-with-elevation' : 'none'
 }
 
 export function createWindowsAutoRunRegistryAddArgs(appPath: string): string[] {

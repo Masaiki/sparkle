@@ -1,11 +1,11 @@
 import { exePath, homeDir } from '../utils/dirs'
-import { isRunningAsAdmin } from '../utils/elevation'
+import { execWithElevation, isRunningAsAdmin } from '../utils/elevation'
 import {
   createWindowsAutoRunRegistryAddArgs,
   createWindowsAutoRunRegistryDeleteArgs,
   createWindowsAutoRunRegistryQueryArgs,
+  getLegacyWindowsAutoRunTaskCleanupAction,
   isWindowsAutoRunRegistryOutputForApp,
-  shouldCleanupLegacyWindowsAutoRunTask
 } from './windows-startup-policy'
 import { mkdir, readFile, rm, writeFile } from 'fs/promises'
 import { execFile } from 'child_process'
@@ -47,13 +47,26 @@ function registryValueNotFound(error: unknown): boolean {
   )
 }
 
-async function deleteWindowsAutoRunTask(): Promise<void> {
+async function windowsAutoRunTaskExists(): Promise<boolean> {
+  try {
+    await execFilePromise('schtasks.exe', ['/query', '/tn', appName])
+    return true
+  } catch (error) {
+    return !taskNotFound(error)
+  }
+}
+
+async function deleteWindowsAutoRunTask(elevated = false): Promise<void> {
   const args = ['/delete', '/tn', appName, '/f']
 
   try {
     await execFilePromise('schtasks.exe', args)
   } catch (error) {
     if (taskNotFound(error)) return
+    if (elevated) {
+      await execWithElevation('schtasks.exe', args)
+      return
+    }
 
     throw error
   }
@@ -73,10 +86,21 @@ async function deletePlainWindowsAutoRun(): Promise<void> {
   }
 }
 
-async function cleanupLegacyWindowsAutoRunTask(): Promise<void> {
-  if (!shouldCleanupLegacyWindowsAutoRunTask(await isRunningAsAdmin())) return
+async function cleanupLegacyWindowsAutoRunTask(
+  operation: 'enable' | 'disable'
+): Promise<void> {
+  const action = getLegacyWindowsAutoRunTaskCleanupAction({
+    operation,
+    isAdmin: await isRunningAsAdmin(),
+    legacyTaskExists: await windowsAutoRunTaskExists()
+  })
 
-  await deleteWindowsAutoRunTask()
+  if (action === 'delete') {
+    await deleteWindowsAutoRunTask()
+  }
+  if (action === 'delete-with-elevation') {
+    await deleteWindowsAutoRunTask(true)
+  }
 }
 
 export async function checkAutoRun(): Promise<boolean> {
@@ -91,8 +115,7 @@ export async function checkAutoRun(): Promise<boolean> {
     }
 
     try {
-      await execFilePromise('schtasks.exe', ['/query', '/tn', appName])
-      return true
+      return await windowsAutoRunTaskExists()
     } catch (e) {
       return false
     }
@@ -114,7 +137,7 @@ export async function checkAutoRun(): Promise<boolean> {
 
 export async function enableAutoRun(): Promise<void> {
   if (process.platform === 'win32') {
-    await cleanupLegacyWindowsAutoRunTask()
+    await cleanupLegacyWindowsAutoRunTask('enable')
     await createPlainWindowsAutoRun()
   }
   if (process.platform === 'darwin') {
@@ -151,7 +174,7 @@ Categories=Utility;
 export async function disableAutoRun(): Promise<void> {
   if (process.platform === 'win32') {
     await deletePlainWindowsAutoRun()
-    await cleanupLegacyWindowsAutoRunTask()
+    await cleanupLegacyWindowsAutoRunTask('disable')
   }
   if (process.platform === 'darwin') {
     await execFilePromise('osascript', [
