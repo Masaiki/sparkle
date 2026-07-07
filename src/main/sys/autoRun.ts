@@ -1,7 +1,13 @@
 import { exePath, homeDir, taskDir } from '../utils/dirs'
 import { execWithElevation, isRunningAsAdmin } from '../utils/elevation'
 import { createElevateTask, deleteElevateTaskWithoutElevation } from './misc'
-import { createWindowsAutoRunTaskXml, shouldCreateElevatedAutoRun } from './windows-startup-policy'
+import {
+  createWindowsAutoRunRegistryAddArgs,
+  createWindowsAutoRunRegistryDeleteArgs,
+  createWindowsAutoRunRegistryQueryArgs,
+  createWindowsAutoRunTaskXml,
+  shouldCreateElevatedAutoRun
+} from './windows-startup-policy'
 import { mkdir, readFile, rm, writeFile } from 'fs/promises'
 import { execFile } from 'child_process'
 import { existsSync } from 'fs'
@@ -29,6 +35,16 @@ function taskNotFound(error: unknown): boolean {
     normalized.includes('does not exist') ||
     normalized.includes('找不到') ||
     normalized.includes('不存在')
+  )
+}
+
+function registryValueNotFound(error: unknown): boolean {
+  const normalized = commandOutput(error).toLowerCase()
+  return (
+    normalized.includes('unable to find the specified registry key or value') ||
+    normalized.includes('the system was unable to find the specified registry key or value') ||
+    normalized.includes('找不到指定的注册表项或值') ||
+    normalized.includes('找不到')
   )
 }
 
@@ -67,6 +83,20 @@ async function deleteWindowsAutoRunTask(): Promise<void> {
   }
 }
 
+async function createPlainWindowsAutoRun(): Promise<void> {
+  await execFilePromise('reg.exe', createWindowsAutoRunRegistryAddArgs(exePath()))
+}
+
+async function deletePlainWindowsAutoRun(): Promise<void> {
+  try {
+    await execFilePromise('reg.exe', createWindowsAutoRunRegistryDeleteArgs())
+  } catch (error) {
+    if (!registryValueNotFound(error)) {
+      throw error
+    }
+  }
+}
+
 async function preparePlainWindowsAutoRun(): Promise<void> {
   try {
     await deleteElevateTaskWithoutElevation()
@@ -81,6 +111,13 @@ async function preparePlainWindowsAutoRun(): Promise<void> {
 
 export async function checkAutoRun(): Promise<boolean> {
   if (process.platform === 'win32') {
+    try {
+      await execFilePromise('reg.exe', createWindowsAutoRunRegistryQueryArgs())
+      return true
+    } catch {
+      // Continue checking the elevated scheduled task.
+    }
+
     try {
       const { stdout } = await execFilePromise('schtasks.exe', ['/query', '/tn', `${appName}`])
       return stdout.includes(appName)
@@ -108,10 +145,11 @@ export async function enableAutoRun(): Promise<void> {
     const elevated = shouldCreateElevatedAutoRun(await isRunningAsAdmin())
     if (elevated) {
       await createElevateTask()
+      await createWindowsAutoRunTask(elevated)
     } else {
       await preparePlainWindowsAutoRun()
+      await createPlainWindowsAutoRun()
     }
-    await createWindowsAutoRunTask(elevated)
   }
   if (process.platform === 'darwin') {
     await execFilePromise('osascript', [
@@ -146,6 +184,7 @@ Categories=Utility;
 
 export async function disableAutoRun(): Promise<void> {
   if (process.platform === 'win32') {
+    await deletePlainWindowsAutoRun()
     await deleteWindowsAutoRunTask()
   }
   if (process.platform === 'darwin') {

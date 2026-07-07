@@ -13,6 +13,9 @@ interface WindowsAutoRunTaskXmlOptions {
   elevated: boolean
 }
 
+const windowsAutoRunRegistryKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+const windowsAutoRunRegistryValueName = 'sparkle'
+
 function escapeXmlText(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
@@ -32,6 +35,28 @@ export function shouldRelaunchWithElevateTask({
 
 export function shouldCreateElevatedAutoRun(isAdmin: boolean): boolean {
   return isAdmin
+}
+
+export function createWindowsAutoRunRegistryAddArgs(appPath: string): string[] {
+  return [
+    'add',
+    windowsAutoRunRegistryKey,
+    '/v',
+    windowsAutoRunRegistryValueName,
+    '/t',
+    'REG_SZ',
+    '/d',
+    quoteTaskValue(appPath),
+    '/f'
+  ]
+}
+
+export function createWindowsAutoRunRegistryDeleteArgs(): string[] {
+  return ['delete', windowsAutoRunRegistryKey, '/v', windowsAutoRunRegistryValueName, '/f']
+}
+
+export function createWindowsAutoRunRegistryQueryArgs(): string[] {
+  return ['query', windowsAutoRunRegistryKey, '/v', windowsAutoRunRegistryValueName]
 }
 
 export function shouldExitAfterElevateTaskAttempt(started: boolean): boolean {
