@@ -147,7 +147,7 @@ const Mihomo: React.FC = () => {
           onRevoke={async () => {
             if (platform === 'win32') {
               await deleteElevateTask()
-              notify('提权配置已取消')
+              notify('启动提权已取消')
             } else {
               await revokeCorePermission()
               notify('内核权限已撤销')
@@ -156,7 +156,7 @@ const Mihomo: React.FC = () => {
           }}
           onGrant={async () => {
             await manualGrantCorePermition()
-            notify(platform === 'win32' ? '提权配置成功' : '内核授权成功')
+            notify(platform === 'win32' ? '启动提权配置成功' : '内核授权成功')
             await restartCore()
           }}
         />
@@ -303,7 +303,7 @@ const Mihomo: React.FC = () => {
             </Tabs>
           </SettingItem>
         )}
-        <SettingItem compatKey="legacy" title="提权状态" divider>
+        <SettingItem compatKey="legacy" title="启动提权" divider>
           <Button size="sm" color="primary" onPress={() => setShowPermissionModal(true)}>
             管理
           </Button>

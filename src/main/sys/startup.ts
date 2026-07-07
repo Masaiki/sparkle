@@ -41,7 +41,7 @@ export function ensureWindowsElevatedStartup(exitApp: () => void): void {
     }
     void showNotification({
       title: '提权启动失败',
-      body: `已检测到提权配置，但无法通过 sparkle-run 启动\n${errorStr}`,
+      body: `已检测到启动提权配置，但无法通过 sparkle-run 启动\n${errorStr}`,
       variant: 'danger'
     })
   }
