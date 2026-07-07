@@ -7,21 +7,28 @@ interface RelaunchWithElevateTaskOptions {
   elevateTaskExists: boolean
 }
 
-interface WindowsAutoRunTaskXmlOptions {
-  appPath: string
-  taskRunnerPath: string
-  elevated: boolean
-}
-
 const windowsAutoRunRegistryKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
 const windowsAutoRunRegistryValueName = 'sparkle'
 
-function escapeXmlText(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
-
 function quoteTaskValue(value: string): string {
   return `"${value}"`
+}
+
+function unquoteTaskValue(value: string): string {
+  const trimmed = value.trim()
+
+  if (trimmed.startsWith('"')) {
+    const closingQuote = trimmed.indexOf('"', 1)
+    if (closingQuote > 0) {
+      return trimmed.slice(1, closingQuote)
+    }
+  }
+
+  return trimmed
+}
+
+function normalizeWindowsPath(value: string): string {
+  return unquoteTaskValue(value).replace(/\//g, '\\').toLowerCase()
 }
 
 export function shouldRelaunchWithElevateTask({
@@ -33,7 +40,7 @@ export function shouldRelaunchWithElevateTask({
   return platform === 'win32' && !isDev && !isAdmin && elevateTaskExists
 }
 
-export function shouldCreateElevatedAutoRun(isAdmin: boolean): boolean {
+export function shouldCleanupLegacyWindowsAutoRunTask(isAdmin: boolean): boolean {
   return isAdmin
 }
 
@@ -59,60 +66,16 @@ export function createWindowsAutoRunRegistryQueryArgs(): string[] {
   return ['query', windowsAutoRunRegistryKey, '/v', windowsAutoRunRegistryValueName]
 }
 
-export function shouldExitAfterElevateTaskAttempt(started: boolean): boolean {
-  return started
+export function isWindowsAutoRunRegistryOutputForApp(output: string, appPath: string): boolean {
+  const registryValuePattern = new RegExp(
+    `^\\s*${windowsAutoRunRegistryValueName}\\s+REG_\\w+\\s+(.+?)\\s*$`,
+    'im'
+  )
+  const registryValue = output.match(registryValuePattern)?.[1]
+
+  return registryValue ? normalizeWindowsPath(registryValue) === normalizeWindowsPath(appPath) : false
 }
 
-export function createWindowsAutoRunTaskXml({
-  appPath,
-  taskRunnerPath,
-  elevated
-}: WindowsAutoRunTaskXmlOptions): string {
-  const command = elevated ? taskRunnerPath : appPath
-  const argumentsXml = elevated
-    ? `
-      <Arguments>${escapeXmlText(quoteTaskValue(appPath))}</Arguments>`
-    : ''
-  const runLevel = elevated ? 'HighestAvailable' : 'LeastPrivilege'
-
-  return `<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <Triggers>
-    <LogonTrigger>
-      <Enabled>true</Enabled>
-      <Delay>PT3S</Delay>
-    </LogonTrigger>
-  </Triggers>
-  <Principals>
-    <Principal id="Author">
-      <LogonType>InteractiveToken</LogonType>
-      <RunLevel>${runLevel}</RunLevel>
-    </Principal>
-  </Principals>
-  <Settings>
-    <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <AllowHardTerminate>false</AllowHardTerminate>
-    <StartWhenAvailable>false</StartWhenAvailable>
-    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
-    <IdleSettings>
-      <StopOnIdleEnd>false</StopOnIdleEnd>
-      <RestartOnIdle>false</RestartOnIdle>
-    </IdleSettings>
-    <AllowStartOnDemand>true</AllowStartOnDemand>
-    <Enabled>true</Enabled>
-    <Hidden>false</Hidden>
-    <RunOnlyIfIdle>false</RunOnlyIfIdle>
-    <WakeToRun>false</WakeToRun>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>3</Priority>
-  </Settings>
-  <Actions Context="Author">
-    <Exec>
-      <Command>${escapeXmlText(quoteTaskValue(command))}</Command>${argumentsXml}
-    </Exec>
-  </Actions>
-</Task>
-`
+export function shouldExitAfterElevateTaskAttempt(started: boolean): boolean {
+  return started
 }

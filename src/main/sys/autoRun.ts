@@ -1,12 +1,11 @@
-import { exePath, homeDir, taskDir } from '../utils/dirs'
-import { execWithElevation, isRunningAsAdmin } from '../utils/elevation'
-import { createElevateTask, deleteElevateTaskWithoutElevation } from './misc'
+import { exePath, homeDir } from '../utils/dirs'
+import { isRunningAsAdmin } from '../utils/elevation'
 import {
   createWindowsAutoRunRegistryAddArgs,
   createWindowsAutoRunRegistryDeleteArgs,
   createWindowsAutoRunRegistryQueryArgs,
-  createWindowsAutoRunTaskXml,
-  shouldCreateElevatedAutoRun
+  isWindowsAutoRunRegistryOutputForApp,
+  shouldCleanupLegacyWindowsAutoRunTask
 } from './windows-startup-policy'
 import { mkdir, readFile, rm, writeFile } from 'fs/promises'
 import { execFile } from 'child_process'
@@ -48,29 +47,6 @@ function registryValueNotFound(error: unknown): boolean {
   )
 }
 
-function windowsAutoRunTaskXml(elevated: boolean): string {
-  return createWindowsAutoRunTaskXml({
-    appPath: exePath(),
-    taskRunnerPath: path.join(taskDir(), 'sparkle-run.exe'),
-    elevated
-  })
-}
-
-async function createWindowsAutoRunTask(elevated: boolean): Promise<void> {
-  const taskFilePath = path.join(taskDir(), `${appName}.xml`)
-  await writeFile(taskFilePath, Buffer.from(`\ufeff${windowsAutoRunTaskXml(elevated)}`, 'utf-16le'))
-  const args = ['/create', '/tn', appName, '/xml', taskFilePath, '/f']
-
-  try {
-    await execFilePromise('schtasks.exe', args)
-  } catch (error) {
-    if (!elevated) {
-      throw error
-    }
-    await execWithElevation('schtasks.exe', args)
-  }
-}
-
 async function deleteWindowsAutoRunTask(): Promise<void> {
   const args = ['/delete', '/tn', appName, '/f']
 
@@ -79,7 +55,7 @@ async function deleteWindowsAutoRunTask(): Promise<void> {
   } catch (error) {
     if (taskNotFound(error)) return
 
-    await execWithElevation('schtasks.exe', args)
+    throw error
   }
 }
 
@@ -97,30 +73,26 @@ async function deletePlainWindowsAutoRun(): Promise<void> {
   }
 }
 
-async function preparePlainWindowsAutoRun(): Promise<void> {
-  try {
-    await deleteElevateTaskWithoutElevation()
-  } catch (error) {
-    throw new Error(
-      `无法切换为普通权限自启动，请先在提权状态中取消提权配置：${
-        error instanceof Error ? error.message : String(error)
-      }`
-    )
-  }
+async function cleanupLegacyWindowsAutoRunTask(): Promise<void> {
+  if (!shouldCleanupLegacyWindowsAutoRunTask(await isRunningAsAdmin())) return
+
+  await deleteWindowsAutoRunTask()
 }
 
 export async function checkAutoRun(): Promise<boolean> {
   if (process.platform === 'win32') {
     try {
-      await execFilePromise('reg.exe', createWindowsAutoRunRegistryQueryArgs())
-      return true
+      const { stdout } = await execFilePromise('reg.exe', createWindowsAutoRunRegistryQueryArgs())
+      if (isWindowsAutoRunRegistryOutputForApp(stdout, exePath())) {
+        return true
+      }
     } catch {
-      // Continue checking the elevated scheduled task.
+      // Continue checking the legacy scheduled task.
     }
 
     try {
-      const { stdout } = await execFilePromise('schtasks.exe', ['/query', '/tn', `${appName}`])
-      return stdout.includes(appName)
+      await execFilePromise('schtasks.exe', ['/query', '/tn', appName])
+      return true
     } catch (e) {
       return false
     }
@@ -142,14 +114,8 @@ export async function checkAutoRun(): Promise<boolean> {
 
 export async function enableAutoRun(): Promise<void> {
   if (process.platform === 'win32') {
-    const elevated = shouldCreateElevatedAutoRun(await isRunningAsAdmin())
-    if (elevated) {
-      await createElevateTask()
-      await createWindowsAutoRunTask(elevated)
-    } else {
-      await preparePlainWindowsAutoRun()
-      await createPlainWindowsAutoRun()
-    }
+    await cleanupLegacyWindowsAutoRunTask()
+    await createPlainWindowsAutoRun()
   }
   if (process.platform === 'darwin') {
     await execFilePromise('osascript', [
@@ -185,7 +151,7 @@ Categories=Utility;
 export async function disableAutoRun(): Promise<void> {
   if (process.platform === 'win32') {
     await deletePlainWindowsAutoRun()
-    await deleteWindowsAutoRunTask()
+    await cleanupLegacyWindowsAutoRunTask()
   }
   if (process.platform === 'darwin') {
     await execFilePromise('osascript', [
