@@ -5,6 +5,10 @@ import { KeyManager } from './key'
 import { serviceIpcPath } from '../utils/dirs'
 import { appendAppLog } from '../utils/log'
 import { shouldSkipServiceUnavailableFallback } from './fallback'
+import {
+  defaultServiceApiTimeoutMs,
+  serviceCoreStartupRequestConfig
+} from './api-timeout'
 
 let serviceAxios: AxiosInstance | null = null
 let keyManager: KeyManager | null = null
@@ -281,7 +285,7 @@ export const initServiceAPI = (km: KeyManager): void => {
   serviceAxios = axios.create({
     baseURL: 'http://localhost',
     socketPath: serviceIpcPath(),
-    timeout: 15000,
+    timeout: defaultServiceApiTimeoutMs,
     headers: {
       'Content-Type': 'application/json'
     }
@@ -296,7 +300,7 @@ export const createSignedServiceAxios = (baseURL = 'http://localhost'): AxiosIns
   const instance = axios.create({
     baseURL,
     socketPath: serviceIpcPath(),
-    timeout: 15000,
+    timeout: defaultServiceApiTimeoutMs,
     headers: {
       'Content-Type': 'application/json'
     }
@@ -712,7 +716,7 @@ export const startCore = async (
   profile?: ServiceCoreLaunchProfile
 ): Promise<Record<string, unknown>> => {
   const instance = getServiceAxios()
-  return await instance.post('/core/start', profile)
+  return await instance.post('/core/start', profile, serviceCoreStartupRequestConfig())
 }
 
 export const stopCore = async (): Promise<Record<string, unknown>> => {
@@ -724,7 +728,7 @@ export const restartCore = async (
   profile?: ServiceCoreLaunchProfile
 ): Promise<Record<string, unknown>> => {
   const instance = getServiceAxios()
-  return await instance.post('/core/restart', profile)
+  return await instance.post('/core/restart', profile, serviceCoreStartupRequestConfig())
 }
 
 export const patchCoreProfile = async (
