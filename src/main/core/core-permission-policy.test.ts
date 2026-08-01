@@ -1,9 +1,11 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  createServiceRemovalPatch,
   createServiceUnavailableFallbackPatch,
   resolveCoreApiMode,
-  serviceUnavailableCoreAction
+  serviceUnavailableCoreAction,
+  usesServiceModes
 } from './core-permission-policy'
 
 describe('core permission policy', () => {
@@ -64,5 +66,62 @@ describe('core permission policy', () => {
       autoSetDNSMode: 'exec'
     })
     assert.equal('corePermissionMode' in patch, false)
+  })
+
+  it('switches every service-dependent mode after an explicit service removal', () => {
+    assert.deepEqual(
+      createServiceRemovalPatch({
+        corePermissionMode: 'service',
+        sysProxy: {
+          settingMode: 'service',
+          guard: true,
+          guardNotify: true
+        },
+        autoSetDNSMode: 'service'
+      }),
+      {
+        corePermissionMode: 'elevated',
+        sysProxy: {
+          settingMode: 'exec',
+          guard: false,
+          guardNotify: false
+        },
+        autoSetDNSMode: 'exec'
+      }
+    )
+  })
+
+  it('leaves unrelated modes unchanged after service removal', () => {
+    assert.deepEqual(
+      createServiceRemovalPatch({
+        corePermissionMode: 'elevated',
+        sysProxy: {
+          settingMode: 'exec',
+          guard: true,
+          guardNotify: true
+        },
+        autoSetDNSMode: 'none'
+      }),
+      {}
+    )
+  })
+
+  it('detects whether any configured feature still depends on the service', () => {
+    assert.equal(
+      usesServiceModes({
+        corePermissionMode: 'elevated',
+        sysProxy: { settingMode: 'exec' },
+        autoSetDNSMode: 'none'
+      }),
+      false
+    )
+    assert.equal(
+      usesServiceModes({
+        corePermissionMode: 'elevated',
+        sysProxy: { settingMode: 'service' },
+        autoSetDNSMode: 'none'
+      }),
+      true
+    )
   })
 })
