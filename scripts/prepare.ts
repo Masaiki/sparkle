@@ -324,7 +324,7 @@ const resolveSparkleService = () => {
 
   return resolveResource({
     file: `sparkle-service${ext}`,
-    downloadURL: `https://github.com/UruhaLushia/sparkle-service/releases/download/pre-release/${base}${ext}`,
+    downloadURL: `https://github.com/Masaiki/sparkle-service/releases/download/pre-release/${base}${ext}`,
     needExecutable: true
   })
 }

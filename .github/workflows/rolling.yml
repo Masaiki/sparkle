@@ -45,6 +45,8 @@ jobs:
     with:
       channel: rolling
       release_tag: ${{ needs.prepare.outputs.tag }}
+    secrets:
+      SPARKLE_CORE_SIGNING_PRIVATE_KEY: ${{ secrets.SPARKLE_CORE_SIGNING_PRIVATE_KEY }}
 
   publish:
     needs: [prepare, build]

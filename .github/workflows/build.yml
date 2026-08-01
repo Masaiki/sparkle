@@ -15,6 +15,10 @@ on:
         description: 'GitHub Release tag containing the artifacts'
         required: true
         type: string
+    secrets:
+      SPARKLE_CORE_SIGNING_PRIVATE_KEY:
+        description: 'Base64 PKCS#8 Ed25519 private key used to sign bundled mihomo cores'
+        required: true
 
 permissions:
   contents: read
