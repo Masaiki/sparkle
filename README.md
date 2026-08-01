@@ -1,15 +1,33 @@
-# Sparkle
+# Sparkle Least
 
-<h3 align="center">Another <a href="https://github.com/MetaCubeX/mihomo">Mihomo</a> GUI</h3>
+<h3 align="center">A least-privilege <a href="https://github.com/MetaCubeX/mihomo">Mihomo</a> GUI</h3>
 
 <p align="center">
-  <a href="https://github.com/xishang0128/sparkle/releases/latest"><img src="https://img.shields.io/github/v/release/xishang0128/sparkle?label=latest"></a>
-  <a href="https://github.com/xishang0128/sparkle/releases/tag/rolling"><img src="https://img.shields.io/badge/-rolling-orange"></a>
-  <a href="https://t.me/+y7rcYjEKIiI1NzZl"><img src="https://img.shields.io/badge/Telegram-Group-blue?logo=telegram"></a>
+  <a href="https://github.com/Masaiki/sparkle/releases/latest"><img src="https://img.shields.io/github/v/release/Masaiki/sparkle?label=latest"></a>
+  <a href="https://github.com/Masaiki/sparkle/releases/tag/rolling"><img src="https://img.shields.io/badge/-rolling-orange"></a>
+  <a href="https://github.com/xishang0128/sparkle"><img src="https://img.shields.io/badge/upstream-Sparkle-blue"></a>
 </p>
+
+Sparkle Least 是 [Sparkle](https://github.com/xishang0128/sparkle) 的最小权限分支。Electron 主程序日常以标准用户权限运行，仅将确实需要特权的核心管理、系统代理和 DNS 操作委托给经过身份鉴权的系统服务。
+
+## 分支目标
+
+- 主程序不因 TUN 或系统设置而长期以管理员身份运行
+- 系统服务只接受已绑定用户发起的签名请求
+- 系统服务在启动核心前校验 Ed25519 签名，拒绝未知构建
+- 服务缺失或临时不可用时保持配置语义，并提供明确的修复流程
+- 服务更新、卸载和恢复期间抑制重复降级与重复通知
+
+安装、更新或卸载系统服务仍需要 UAC 授权；“Least”表示遵循最小权限原则，不表示完全不需要管理员权限。
+
+为支持从原版或旧 fork 版本覆盖升级，`SparkleService`、配置目录、URI scheme、应用 ID、可执行文件名和安装包文件名前缀暂时保持兼容。发行 tag 使用 `least-<version>` 格式，例如 `least-1.26.7`。
 
 ## 特性
 
+- [x] 普通用户运行的主程序与特权系统服务分离
+- [x] 基于用户密钥和 Windows SID/Unix UID 的服务鉴权
+- [x] 内核 Ed25519 签名与 service 侧强制校验
+- [x] 应用内更新、重装、初始化和卸载系统服务
 - [x] 开箱即用，无需服务模式的 Tun
 - [x] 多种配色主题可选，UI 焕然一新
 - [x] 支持大部分 Mihomo 常用配置修改
@@ -20,7 +38,7 @@
 
 ## 开发
 
-本项目为自用，绝大部分 pr 可能都不会合并，你可以自行 fork 修改。
+本仓库由 [Masaiki](https://github.com/Masaiki) 维护，并持续同步上游 [xishang0128/sparkle](https://github.com/xishang0128/sparkle)。涉及 service 鉴权、核心签名和权限边界的改动应同时检查 [Masaiki/sparkle-service](https://github.com/Masaiki/sparkle-service)。
 
 ### 环境要求
 
@@ -30,7 +48,7 @@
 
 ### 技术架构
 
-Sparkle 基于 Electron + React + TypeScript 构建
+Sparkle Least 基于 Electron + React + TypeScript 构建
 
 #### 前端技术栈
 
@@ -51,7 +69,7 @@ Sparkle 基于 Electron + React + TypeScript 构建
 1. **克隆项目**
 
 ```bash
-git clone https://github.com/xishang0128/sparkle.git
+git clone https://github.com/Masaiki/sparkle.git
 cd sparkle
 ```
 
@@ -235,12 +253,6 @@ node --version
 - 修改类型定义后需要重启 TypeScript 服务
 - 预加载脚本修改后需要重启应用
 
-## Star History
+## 上游项目
 
-<a href="https://www.star-history.com/?repos=xishang0128/sparkle&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=xishang0128/sparkle&type=date&theme=dark&legend=top-left&sealed_token=8SxlRPbsElPsEs9Q_QZ1jaPSZ9Q5E8UAgzHopZ03eHbfFl-j7100-bjDDbbBm8YN5oxxkqEZ_9Mhx7Xc1wnzSyI9pduKkTQReWJaOyZnN3Q38CBRuQlYnDo4kkx7ExoYdyzZgiZo9_IAMeuRLxPozFwu-clyQSZ9oSxBvD8Ldxe8TzMJeY7x-onoQY7Y" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=xishang0128/sparkle&type=date&legend=top-left&sealed_token=8SxlRPbsElPsEs9Q_QZ1jaPSZ9Q5E8UAgzHopZ03eHbfFl-j7100-bjDDbbBm8YN5oxxkqEZ_9Mhx7Xc1wnzSyI9pduKkTQReWJaOyZnN3Q38CBRuQlYnDo4kkx7ExoYdyzZgiZo9_IAMeuRLxPozFwu-clyQSZ9oSxBvD8Ldxe8TzMJeY7x-onoQY7Y" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=xishang0128/sparkle&type=date&legend=top-left&sealed_token=8SxlRPbsElPsEs9Q_QZ1jaPSZ9Q5E8UAgzHopZ03eHbfFl-j7100-bjDDbbBm8YN5oxxkqEZ_9Mhx7Xc1wnzSyI9pduKkTQReWJaOyZnN3Q38CBRuQlYnDo4kkx7ExoYdyzZgiZo9_IAMeuRLxPozFwu-clyQSZ9oSxBvD8Ldxe8TzMJeY7x-onoQY7Y" />
- </picture>
-</a>
+Sparkle Least 保留原项目的功能、许可证和作者信息。通用功能及 UI 改进优先回馈或同步自 [xishang0128/sparkle](https://github.com/xishang0128/sparkle)；本分支主要维护最小权限运行、service 鉴权和核心签名相关差异。

@@ -128,7 +128,7 @@ const ServiceModal: React.FC<Props> = (props) => {
     return (
       <ConfirmModal
         onChange={setConfirmUninstall}
-        title="卸载 Sparkle 服务"
+        title="卸载 Sparkle Least 服务"
         description="卸载后，内核运行模式将切换为直接运行；使用服务的系统代理和 DNS 设置也会切换为非服务模式。"
         confirmText="确认卸载"
         onConfirm={() => handleAction(onUninstall)}
@@ -147,7 +147,7 @@ const ServiceModal: React.FC<Props> = (props) => {
         <Modal.Container scroll="inside">
           <Modal.Dialog className="w-112.5">
             <Modal.Header className="flex-col gap-1">
-              <Modal.Heading>Sparkle 服务管理</Modal.Heading>
+              <Modal.Heading>Sparkle Least 服务管理</Modal.Heading>
             </Modal.Header>
             <Modal.Body>
               <div className="space-y-4">

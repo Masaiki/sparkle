@@ -152,7 +152,7 @@ const PermissionModal: React.FC<Props> = (props) => {
                     <div className="text-xs text-default-500 space-y-2">
                       <div className="flex items-start gap-2">
                         <span className="mt-0.5">•</span>
-                        <span>普通权限启动时，Sparkle 会以管理员权限重新启动</span>
+                        <span>普通权限启动时，Sparkle Least 会以管理员权限重新启动</span>
                       </div>
                       <div className="flex items-start gap-2">
                         <span className="mt-0.5">•</span>

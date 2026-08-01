@@ -1,5 +1,5 @@
 appId: sparkle.app
-productName: Sparkle
+productName: Sparkle Least
 directories:
   buildResources: build
 files:
@@ -19,12 +19,13 @@ extraResources:
   - from: './extra/'
     to: ''
 protocols:
-  name: 'Sparkle URI Scheme'
+  name: 'Sparkle Least URI Scheme'
   schemes:
     - 'clash'
     - 'mihomo'
     - 'sparkle'
 win:
+  executableName: Sparkle
   target:
     - nsis
     - 7z
@@ -38,6 +39,7 @@ nsis:
   createDesktopShortcut: false
   include: build/installer.nsh
 mac:
+  executableName: Sparkle
   target:
     - pkg
   entitlementsInherit: build/entitlements.mac.plist
@@ -57,7 +59,7 @@ pkg:
 linux:
   desktop:
     entry:
-      Name: Sparkle
+      Name: Sparkle Least
       MimeType: 'x-scheme-handler/clash;x-scheme-handler/mihomo;x-scheme-handler/sparkle'
   target:
     - deb

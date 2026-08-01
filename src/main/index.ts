@@ -36,6 +36,12 @@ if (runElevatedHelperCommandIfNeeded()) {
   process.exit(0)
 }
 
+// Keep profiles, service auth keys and task data in the pre-rename location.
+app.setPath(
+  'userData',
+  join(app.getPath('appData'), process.platform === 'linux' ? 'sparkle' : 'Sparkle')
+)
+
 let quitTimeout: NodeJS.Timeout | null = null
 export let mainWindow: BrowserWindow | null = null
 let isCreatingWindow = false
@@ -58,7 +64,7 @@ async function repairMissingServiceModeBeforeCoreStart(
   const options = {
     type: 'warning' as const,
     title: '系统服务未安装',
-    message: '当前运行模式需要 Sparkle 系统服务，但服务未安装。',
+    message: '当前运行模式需要 Sparkle Least 系统服务，但服务未安装。',
     detail: '可以立即安装并初始化服务，或切换到直接运行模式。',
     buttons: ['安装并初始化服务', '切换到直接运行', '暂不处理'],
     defaultId: 0,
