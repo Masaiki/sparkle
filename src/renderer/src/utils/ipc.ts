@@ -317,6 +317,10 @@ export async function uninstallService(): Promise<void> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('uninstallService'))
 }
 
+export async function reinstallService(): Promise<void> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('reinstallService'))
+}
+
 export async function startService(): Promise<void> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('startService'))
 }

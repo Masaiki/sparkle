@@ -5,16 +5,17 @@ import { KeyManager } from './key'
 import { serviceIpcPath } from '../utils/dirs'
 import { appendAppLog } from '../utils/log'
 import { shouldSkipServiceUnavailableFallback } from './fallback'
-import {
-  defaultServiceApiTimeoutMs,
-  serviceCoreStartupRequestConfig
-} from './api-timeout'
+import { defaultServiceApiTimeoutMs, serviceCoreStartupRequestConfig } from './api-timeout'
+import { ServiceAvailabilityIncident } from './availability-incident'
 
 let serviceAxios: AxiosInstance | null = null
 let keyManager: KeyManager | null = null
-let serviceUnavailableFallbackHandler: ((reason: unknown) => Promise<void>) | null = null
+let serviceUnavailableFallbackHandler:
+  ((reason: unknown, incidentGeneration: number) => Promise<void>) | null = null
+let serviceAvailableHandler: (() => void | Promise<void>) | null = null
 let serviceUnavailableFallbackTimer: NodeJS.Timeout | null = null
 let serviceUnavailableFallbackPromise: Promise<void> | null = null
+const serviceAvailabilityIncident = new ServiceAvailabilityIncident()
 const serviceUnavailableFallbackDelay = 2000
 const serviceUnavailableStatuses = [401, 403, 409, 503]
 
@@ -158,9 +159,32 @@ function attachServiceAuth(instance: AxiosInstance): void {
 }
 
 export function setServiceUnavailableFallbackHandler(
-  handler: (reason: unknown) => Promise<void>
+  handler: (reason: unknown, incidentGeneration: number) => Promise<void>,
+  onAvailable?: () => void | Promise<void>
 ): void {
   serviceUnavailableFallbackHandler = handler
+  serviceAvailableHandler = onAvailable ?? null
+}
+
+function cancelScheduledServiceUnavailableFallback(): void {
+  if (serviceUnavailableFallbackTimer) {
+    clearTimeout(serviceUnavailableFallbackTimer)
+    serviceUnavailableFallbackTimer = null
+  }
+}
+
+export function clearServiceUnavailableIncident(): void {
+  cancelScheduledServiceUnavailableFallback()
+  serviceAvailabilityIncident.clear()
+  if (serviceAvailableHandler) {
+    void Promise.resolve(serviceAvailableHandler()).catch((error) => {
+      appendAppLog(`[Service]: handle service recovery failed, ${error}\n`).catch(() => {})
+    })
+  }
+}
+
+export function isServiceUnavailableIncidentCurrent(generation: number): boolean {
+  return serviceAvailabilityIncident.isCurrent(generation)
 }
 
 export function isServiceConnectionError(error: unknown): boolean {
@@ -196,6 +220,7 @@ export function isServiceUnavailableError(error: unknown): boolean {
 
 function scheduleServiceUnavailableFallback(reason: unknown): void {
   if (shouldSkipServiceUnavailableFallback()) return
+  if (serviceAvailabilityIncident.isActive()) return
   if (serviceUnavailableFallbackTimer || serviceUnavailableFallbackPromise) return
 
   serviceUnavailableFallbackTimer = setTimeout(() => {
@@ -208,14 +233,20 @@ function scheduleServiceUnavailableFallback(reason: unknown): void {
 
 async function runServiceUnavailableFallback(reason: unknown): Promise<void> {
   if (shouldSkipServiceUnavailableFallback()) return
-  if (await isServiceUsable()) return
+  if (await isServiceUsable()) {
+    clearServiceUnavailableIncident()
+    return
+  }
 
   if (!serviceUnavailableFallbackHandler) {
     await appendAppLog(`[Service]: service unavailable fallback handler is not registered\n`)
     return
   }
 
-  await serviceUnavailableFallbackHandler(reason).catch((error) =>
+  const incidentGeneration = serviceAvailabilityIncident.begin()
+  if (incidentGeneration === null) return
+
+  await serviceUnavailableFallbackHandler(reason, incidentGeneration).catch((error) =>
     appendAppLog(`[Service]: service unavailable fallback failed, ${error}\n`)
   )
 }
@@ -293,7 +324,12 @@ export const initServiceAPI = (km: KeyManager): void => {
 
   attachServiceAuth(serviceAxios)
 
-  serviceAxios.interceptors.response.use((response) => response.data, handleServiceAxiosError)
+  serviceAxios.interceptors.response.use((response) => {
+    if (response.config.url !== '/ping') {
+      clearServiceUnavailableIncident()
+    }
+    return response.data
+  }, handleServiceAxiosError)
 }
 
 export const createSignedServiceAxios = (baseURL = 'http://localhost'): AxiosInstance => {
@@ -308,7 +344,12 @@ export const createSignedServiceAxios = (baseURL = 'http://localhost'): AxiosIns
 
   attachServiceAuth(instance)
 
-  instance.interceptors.response.use((response) => response.data, handleServiceAxiosError)
+  instance.interceptors.response.use((response) => {
+    if (response.config.url !== '/ping') {
+      clearServiceUnavailableIncident()
+    }
+    return response.data
+  }, handleServiceAxiosError)
 
   return instance
 }
@@ -523,6 +564,7 @@ export async function startServiceCoreEventStream(): Promise<void> {
 
   serviceCoreEventsWs = ws
   ws.on('open', () => {
+    clearServiceUnavailableIncident()
     dispatchServiceCoreEventStreamState('connected').catch((error) => {
       appendAppLog(`[Service]: handle core event stream state failed, ${error}\n`).catch(() => {})
     })

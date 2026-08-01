@@ -86,13 +86,16 @@ import {
   serviceStatus,
   installService,
   uninstallService,
+  reinstallService,
   startService,
   stopService,
   initService,
   testServiceConnection,
   restartService
 } from '../service/manager'
-import { patchCoreProfile } from '../service/api'
+import { clearServiceUnavailableIncident, patchCoreProfile } from '../service/api'
+import { beginServiceFallbackMaintenance, endServiceFallbackMaintenance } from '../service/fallback'
+import { usesServiceModes } from '../core/core-permission-policy'
 import { coreLogPath, findSystemMihomo, logDir } from './dirs'
 import {
   getRuntimeConfig,
@@ -162,8 +165,39 @@ function ipcErrorWrapper<T>( // eslint-disable-next-line @typescript-eslint/no-e
   }
 }
 
+async function runServiceMaintenance<T>(
+  operation: () => Promise<T>,
+  notifyConfigUpdated = false
+): Promise<T> {
+  beginServiceFallbackMaintenance()
+  clearServiceUnavailableIncident()
+
+  try {
+    await stopCore()
+    return await operation()
+  } finally {
+    endServiceFallbackMaintenance()
+    if (notifyConfigUpdated) {
+      mainWindow?.webContents.send('appConfigUpdated')
+    }
+    await restartCore()
+  }
+}
+
+async function uninstallServiceForApp(): Promise<void> {
+  await runServiceMaintenance(() => uninstallService(), true)
+}
+
+async function reinstallServiceForApp(): Promise<void> {
+  await runServiceMaintenance(reinstallService)
+}
+
 async function patchAppConfigWithServiceSync(patch: Partial<AppConfig>): Promise<AppConfig> {
   const nextConfig = await patchAppConfig(await normalizeServiceModePatch(patch))
+
+  if (!usesServiceModes(nextConfig)) {
+    clearServiceUnavailableIncident()
+  }
 
   if (!('saveLogs' in patch || 'maxLogFileSizeMB' in patch)) {
     return nextConfig
@@ -308,7 +342,8 @@ export function registerIpcMainHandlers(): void {
   ipcMain.handle('testServiceConnection', () => ipcErrorWrapper(testServiceConnection)())
   ipcMain.handle('initService', () => ipcErrorWrapper(initService)())
   ipcMain.handle('installService', () => ipcErrorWrapper(installService)())
-  ipcMain.handle('uninstallService', () => ipcErrorWrapper(uninstallService)())
+  ipcMain.handle('uninstallService', () => ipcErrorWrapper(uninstallServiceForApp)())
+  ipcMain.handle('reinstallService', () => ipcErrorWrapper(reinstallServiceForApp)())
   ipcMain.handle('startService', () => ipcErrorWrapper(startService)())
   ipcMain.handle('restartService', () => ipcErrorWrapper(restartService)())
   ipcMain.handle('stopService', () => ipcErrorWrapper(stopService)())

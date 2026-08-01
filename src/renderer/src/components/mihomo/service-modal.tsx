@@ -3,12 +3,14 @@ import { Button, Spinner, Card, CardBody, Chip, Divider } from '@heroui/react'
 import { Modal } from '@heroui-v3/react'
 import { serviceStatus, testServiceConnection } from '@renderer/utils/ipc'
 import { notify } from '@renderer/utils/notification'
+import ConfirmModal from '../base/base-confirm'
 
 interface Props {
   onChange: (open: boolean) => void
   onInit: () => Promise<void>
   onInstall: () => Promise<void>
   onUninstall: () => Promise<void>
+  onReinstall: () => Promise<void>
   onStart: () => Promise<void>
   onRestart: () => Promise<void>
 }
@@ -36,8 +38,9 @@ async function readServiceStatus(): Promise<ServiceStatusType> {
 }
 
 const ServiceModal: React.FC<Props> = (props) => {
-  const { onChange, onInit, onInstall, onUninstall, onStart, onRestart } = props
+  const { onChange, onInit, onInstall, onUninstall, onReinstall, onStart, onRestart } = props
   const [loading, setLoading] = useState(false)
+  const [confirmUninstall, setConfirmUninstall] = useState(false)
   const [status, setStatus] = useState<ServiceStatusType | null>(null)
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatusType>('checking')
 
@@ -119,6 +122,18 @@ const ServiceModal: React.FC<Props> = (props) => {
       default:
         return '未知'
     }
+  }
+
+  if (confirmUninstall) {
+    return (
+      <ConfirmModal
+        onChange={setConfirmUninstall}
+        title="卸载 Sparkle 服务"
+        description="卸载后，内核运行模式将切换为直接运行；使用服务的系统代理和 DNS 设置也会切换为非服务模式。"
+        confirmText="确认卸载"
+        onConfirm={() => handleAction(onUninstall)}
+      />
+    )
   }
 
   return (
@@ -260,6 +275,15 @@ const ServiceModal: React.FC<Props> = (props) => {
                   >
                     重启
                   </Button>
+                  <Button
+                    size="sm"
+                    color="primary"
+                    variant="flat"
+                    onPress={() => handleAction(onReinstall, true)}
+                    isLoading={loading}
+                  >
+                    更新/重装
+                  </Button>
                   {status !== 'running' && status !== 'need-init' ? (
                     <Button
                       size="sm"
@@ -275,7 +299,7 @@ const ServiceModal: React.FC<Props> = (props) => {
                     size="sm"
                     color="danger"
                     variant="flat"
-                    onPress={() => handleAction(onUninstall)}
+                    onPress={() => setConfirmUninstall(true)}
                     isLoading={loading}
                   >
                     卸载

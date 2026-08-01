@@ -1,6 +1,6 @@
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { registerIpcMainHandlers } from './utils/ipc'
-import { app, shell, BrowserWindow, Menu } from 'electron'
+import { app, shell, BrowserWindow, Menu, dialog } from 'electron'
 import { getAppConfig } from './config'
 import { quitWithoutCore, startCore, stopCore } from './core/manager'
 import { stopNetworkDetection } from './core/network'
@@ -8,7 +8,7 @@ import { disableSysProxySync, triggerSysProxy } from './sys/sysproxy'
 import icon from '../../resources/icon.png?asset'
 import { createTray } from './resolve/tray'
 import { createApplicationMenu } from './resolve/menu'
-import { init } from './utils/init'
+import { init, startBackgroundInit } from './utils/init'
 import { join } from 'path'
 import { initShortcut } from './resolve/shortcut'
 import { initProfileUpdater } from './core/profileUpdater'
@@ -26,6 +26,9 @@ import { initAppQuitLifecycle } from './resolve/appLifecycle'
 import { showNotification } from './utils/notification'
 import { appendAppLog } from './utils/log'
 import { runElevatedHelperCommandIfNeeded } from './sys/misc'
+import { reinstallService, serviceStatus, switchAwayFromServiceModes } from './service/manager'
+import { clearServiceUnavailableIncident } from './service/api'
+import { beginServiceFallbackMaintenance, endServiceFallbackMaintenance } from './service/fallback'
 
 export { setNotQuitDialog } from './resolve/appLifecycle'
 
@@ -43,6 +46,60 @@ let initialWindowDisplayPromiseResolve: (() => void) | null = null
 const initialWindowDisplayPromise = new Promise<void>((resolve) => {
   initialWindowDisplayPromiseResolve = resolve
 })
+
+async function repairMissingServiceModeBeforeCoreStart(
+  appConfig: AppConfig,
+  windowReady: Promise<void>
+): Promise<void> {
+  if (appConfig.corePermissionMode !== 'service') return
+  if ((await serviceStatus()) !== 'not-installed') return
+
+  await windowReady
+  const options = {
+    type: 'warning' as const,
+    title: '系统服务未安装',
+    message: '当前运行模式需要 Sparkle 系统服务，但服务未安装。',
+    detail: '可以立即安装并初始化服务，或切换到直接运行模式。',
+    buttons: ['安装并初始化服务', '切换到直接运行', '暂不处理'],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true
+  }
+  const { response } = mainWindow
+    ? await dialog.showMessageBox(mainWindow, options)
+    : await dialog.showMessageBox(options)
+
+  if (response === 0) {
+    beginServiceFallbackMaintenance()
+    clearServiceUnavailableIncident()
+    try {
+      await reinstallService()
+    } catch (error) {
+      void showNotification({
+        title: '系统服务修复失败',
+        body: `${error}`,
+        variant: 'danger'
+      })
+    } finally {
+      endServiceFallbackMaintenance()
+    }
+    return
+  }
+
+  if (response === 1) {
+    try {
+      if (await switchAwayFromServiceModes()) {
+        mainWindow?.webContents.send('appConfigUpdated')
+      }
+    } catch (error) {
+      void showNotification({
+        title: '切换运行模式失败',
+        body: `${error}`,
+        variant: 'danger'
+      })
+    }
+  }
+}
 
 async function scheduleLightweightMode(): Promise<void> {
   const {
@@ -104,6 +161,7 @@ if (!gotTheLock) {
 useLinuxCustomRelaunch()
 applyWindowsGpuWorkaround()
 
+beginServiceFallbackMaintenance()
 const initPromise = init()
 
 if (syncConfig.disableGPU) {
@@ -159,6 +217,7 @@ app.whenReady().then(async () => {
   try {
     appConfig = await initPromise
   } catch (e) {
+    endServiceFallbackMaintenance()
     void showNotification({ title: '应用初始化失败', body: `${e}`, variant: 'danger' })
     app.quit()
     return
@@ -182,6 +241,12 @@ app.whenReady().then(async () => {
       if (is.dev) {
         await initialWindowDisplayPromise
       }
+      try {
+        await repairMissingServiceModeBeforeCoreStart(appConfig, createWindowPromise)
+      } finally {
+        endServiceFallbackMaintenance()
+      }
+      startBackgroundInit(await getAppConfig())
       const [startPromise] = await startCore()
       startPromise.then(async () => {
         await initProfileUpdater()

@@ -19,6 +19,7 @@ import {
   deleteElevateTask,
   installService,
   uninstallService,
+  reinstallService,
   startService,
   initService,
   restartService
@@ -174,7 +175,11 @@ const Mihomo: React.FC = () => {
           }}
           onUninstall={async () => {
             await uninstallService()
-            notify('服务卸载成功')
+            notify('服务卸载成功，已切换到直接运行模式')
+          }}
+          onReinstall={async () => {
+            await reinstallService()
+            notify('服务更新并初始化成功')
           }}
           onStart={async () => {
             await startService()

@@ -17,6 +17,7 @@ import {
 import {
   getCoreStatus,
   isServiceConnectionError,
+  isServiceUnavailableIncidentCurrent,
   setServiceUnavailableFallbackHandler,
   startServiceCoreEventStream,
   stopServiceCoreEventStream,
@@ -27,7 +28,7 @@ import {
 } from '../service/api'
 import { shouldSkipServiceUnavailableFallback } from '../service/fallback'
 import { appendAppLog, setMihomoLogSource } from '../utils/log'
-import { showNotification } from '../utils/notification'
+import { dismissNotification, showNotification } from '../utils/notification'
 import {
   createServiceUnavailableFallbackPatch,
   type ServiceUnavailableCoreAction
@@ -41,6 +42,8 @@ interface ServiceCoreRuntimeOptions {
   getServiceUnavailableCoreAction: () => ServiceUnavailableCoreAction
   relaunchWithElevateTask: () => void
 }
+
+const serviceUnavailableNotificationId = 'service-unavailable'
 
 export function createServiceCoreRuntime(options: ServiceCoreRuntimeOptions) {
   const serviceCoreState = {
@@ -57,27 +60,65 @@ export function createServiceCoreRuntime(options: ServiceCoreRuntimeOptions) {
   }
 
   const serviceFallbackState = {
-    unavailableModePromise: null as Promise<void> | null
+    unavailableModePromise: null as Promise<void> | null,
+    notificationShown: false,
+    notificationGeneration: 0
   }
 
-  setServiceUnavailableFallbackHandler(async (reason) => {
-    if (shouldSkipServiceUnavailableFallback()) {
-      await appendAppLog(
-        `[Manager]: skip service unavailable fallback during app update, ${reason}\n`
-      )
-      return
-    }
+  setServiceUnavailableFallbackHandler(
+    async (reason, incidentGeneration) => {
+      if (shouldSkipServiceUnavailableFallback()) {
+        await appendAppLog(
+          `[Manager]: skip service unavailable fallback during maintenance, ${reason}\n`
+        )
+        return
+      }
 
-    if (!serviceFallbackState.unavailableModePromise) {
-      serviceFallbackState.unavailableModePromise = fallbackUnavailableServiceModes(reason).finally(
-        () => {
+      if (!isServiceUnavailableIncidentCurrent(incidentGeneration)) {
+        return
+      }
+
+      if (!serviceFallbackState.unavailableModePromise) {
+        serviceFallbackState.unavailableModePromise = fallbackUnavailableServiceModes(
+          reason,
+          incidentGeneration
+        ).finally(() => {
           serviceFallbackState.unavailableModePromise = null
-        }
-      )
-    }
+        })
+      }
 
-    return serviceFallbackState.unavailableModePromise
-  })
+      return serviceFallbackState.unavailableModePromise
+    },
+    () => clearServiceUnavailableNotification()
+  )
+
+  function showServiceUnavailableNotification(
+    payload: Parameters<typeof showNotification>[0]
+  ): void {
+    if (serviceFallbackState.notificationShown) return
+
+    serviceFallbackState.notificationShown = true
+    const notificationGeneration = ++serviceFallbackState.notificationGeneration
+    void showNotification({
+      ...payload,
+      id: serviceUnavailableNotificationId
+    }).then(() => {
+      if (
+        !serviceFallbackState.notificationShown ||
+        notificationGeneration !== serviceFallbackState.notificationGeneration
+      ) {
+        dismissNotification(serviceUnavailableNotificationId)
+      }
+    })
+  }
+
+  function clearServiceUnavailableNotification(): void {
+    if (!serviceFallbackState.notificationShown) return
+
+    serviceFallbackState.notificationShown = false
+    serviceFallbackState.notificationGeneration++
+    dismissNotification(serviceUnavailableNotificationId)
+  }
 
   function pauseAutoResume(): void {
     serviceCoreState.autoResumePaused = true
@@ -147,14 +188,14 @@ export function createServiceCoreRuntime(options: ServiceCoreRuntimeOptions) {
     switch (action) {
       case 'start-direct':
         setCoreApiModeOverride('direct')
-        void showNotification({ title: '服务不可用，已临时切换到非服务内核' })
+        showServiceUnavailableNotification({ title: '服务不可用，已临时切换到非服务内核' })
         return options.startDirectCore(detached)
       case 'relaunch-elevated':
         try {
           options.relaunchWithElevateTask()
           return new Promise<Promise<void>[]>(() => {})
         } catch (error) {
-          void showNotification({
+          showServiceUnavailableNotification({
             title: '提权启动失败',
             body: `服务不可用，且无法通过 sparkle-run 启动\n${error}`,
             variant: 'danger'
@@ -163,7 +204,7 @@ export function createServiceCoreRuntime(options: ServiceCoreRuntimeOptions) {
         }
       case 'stay-service': {
         const message = '系统服务不可用，已保持服务模式。请启动或重新安装系统服务。'
-        void showNotification({
+        showServiceUnavailableNotification({
           title: '系统服务不可用',
           body: message,
           variant: 'danger'
@@ -173,7 +214,12 @@ export function createServiceCoreRuntime(options: ServiceCoreRuntimeOptions) {
     }
   }
 
-  async function fallbackUnavailableServiceModes(reason: unknown): Promise<void> {
+  async function fallbackUnavailableServiceModes(
+    reason: unknown,
+    incidentGeneration: number
+  ): Promise<void> {
+    if (!isServiceUnavailableIncidentCurrent(incidentGeneration)) return
+
     const appConfig = await getAppConfig()
     const { sysProxy, corePermissionMode = 'elevated', autoSetDNSMode = 'none' } = appConfig
     const useServiceCore = corePermissionMode === 'service'
@@ -183,6 +229,8 @@ export function createServiceCoreRuntime(options: ServiceCoreRuntimeOptions) {
     if (!useServiceCore && !useServiceSysProxy && !useServiceDNS) {
       return
     }
+
+    if (!isServiceUnavailableIncidentCurrent(incidentGeneration)) return
 
     await appendAppLog(`[Manager]: Service unavailable, fallback service modes, ${reason}\n`)
 
@@ -208,6 +256,8 @@ export function createServiceCoreRuntime(options: ServiceCoreRuntimeOptions) {
       mainWindow?.webContents.send('appConfigUpdated')
       floatingWindow?.webContents.send('appConfigUpdated')
     }
+
+    if (!isServiceUnavailableIncidentCurrent(incidentGeneration)) return
 
     try {
       if (useServiceCore) {

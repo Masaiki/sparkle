@@ -1,7 +1,15 @@
 import { execWithElevation } from '../utils/elevation'
 import { KeyManager, type KeyPair, computeKeyId } from './key'
-import { initServiceAPI, getServiceAxios, ping, test, ServiceAPIError } from './api'
+import {
+  clearServiceUnavailableIncident,
+  initServiceAPI,
+  getServiceAxios,
+  ping,
+  test,
+  ServiceAPIError
+} from './api'
 import { getAppConfig, patchAppConfig } from '../config/app'
+import { createServiceRemovalPatch } from '../core/core-permission-policy'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { loadServiceAuthSecret, saveServiceAuthSecret, type ServiceAuthSecret } from './auth-store'
@@ -247,7 +255,29 @@ export async function installService(): Promise<void> {
   }
 }
 
-export async function uninstallService(): Promise<void> {
+export async function switchAwayFromServiceModes(): Promise<boolean> {
+  const appConfig = await getAppConfig()
+  const patch = createServiceRemovalPatch({
+    corePermissionMode: appConfig.corePermissionMode,
+    sysProxy: appConfig.sysProxy,
+    autoSetDNSMode: appConfig.autoSetDNSMode
+  }) as Partial<AppConfig>
+
+  if (Object.keys(patch).length === 0) {
+    clearServiceUnavailableIncident()
+    return false
+  }
+
+  await patchAppConfig(patch)
+  clearServiceUnavailableIncident()
+  return true
+}
+
+interface UninstallServiceOptions {
+  preserveServiceModes?: boolean
+}
+
+export async function uninstallService(options: UninstallServiceOptions = {}): Promise<void> {
   const execPath = serviceControlPath()
 
   try {
@@ -259,11 +289,47 @@ export async function uninstallService(): Promise<void> {
     throw new Error(`服务卸载失败：${serviceCommandErrorMessage(error)}`)
   }
 
+  let modeSwitchError: unknown
+  if (!options.preserveServiceModes) {
+    try {
+      await switchAwayFromServiceModes()
+    } catch (error) {
+      modeSwitchError = error
+    }
+  }
+
+  let cleanupError: unknown
   try {
     await removeInstalledServiceBinary()
   } catch (error) {
-    throw new Error(`服务已卸载，但清理服务安装文件失败：${serviceCommandErrorMessage(error)}`)
+    cleanupError = error
   }
+
+  if (modeSwitchError && cleanupError) {
+    throw new Error(
+      `服务已卸载，但切换非服务模式和清理安装文件均失败：${serviceCommandErrorMessage(modeSwitchError)}；${serviceCommandErrorMessage(cleanupError)}`
+    )
+  }
+  if (modeSwitchError) {
+    throw new Error(
+      `服务已卸载，但切换到非服务模式失败：${serviceCommandErrorMessage(modeSwitchError)}`
+    )
+  }
+  if (cleanupError) {
+    throw new Error(
+      `服务已卸载，但清理服务安装文件失败：${serviceCommandErrorMessage(cleanupError)}`
+    )
+  }
+}
+
+export async function reinstallService(): Promise<void> {
+  if ((await serviceStatus()) !== 'not-installed') {
+    await uninstallService({ preserveServiceModes: true })
+  }
+
+  await installService()
+  await initService()
+  clearServiceUnavailableIncident()
 }
 
 export async function startService(): Promise<void> {

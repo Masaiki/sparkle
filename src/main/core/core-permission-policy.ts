@@ -20,6 +20,10 @@ interface ServiceUnavailableFallbackPatch {
   autoSetDNSMode?: 'exec'
 }
 
+interface ServiceRemovalPatch extends ServiceUnavailableFallbackPatch {
+  corePermissionMode?: 'elevated'
+}
+
 interface ServiceUnavailableCoreActionOptions {
   isAdmin: boolean
   elevateTaskExists: boolean
@@ -65,4 +69,21 @@ export function createServiceUnavailableFallbackPatch({
       : {}),
     ...(autoSetDNSMode === 'service' ? { autoSetDNSMode: 'exec' as const } : {})
   }
+}
+
+export function createServiceRemovalPatch(
+  options: ServiceUnavailableFallbackPatchOptions
+): ServiceRemovalPatch {
+  return {
+    ...createServiceUnavailableFallbackPatch(options),
+    ...(options.corePermissionMode === 'service' ? { corePermissionMode: 'elevated' as const } : {})
+  }
+}
+
+export function usesServiceModes(options: ServiceUnavailableFallbackPatchOptions): boolean {
+  return (
+    options.corePermissionMode === 'service' ||
+    options.sysProxy?.settingMode === 'service' ||
+    options.autoSetDNSMode === 'service'
+  )
 }

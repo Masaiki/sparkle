@@ -225,7 +225,7 @@ function runBackgroundInitTask(name: string, task: Promise<void>): void {
   })
 }
 
-function startBackgroundInit(appConfig: AppConfig): void {
+export function startBackgroundInit(appConfig: AppConfig): void {
   const { sysProxy, onlyActiveDevice = false, networkDetection = false } = appConfig
 
   runBackgroundInitTask('substore frontend', startSubStoreFrontendServer())
@@ -261,6 +261,5 @@ export async function init(): Promise<AppConfig> {
   ])
 
   initDeeplink()
-  startBackgroundInit(appConfig)
   return appConfig
 }

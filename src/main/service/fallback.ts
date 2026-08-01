@@ -10,6 +10,7 @@ const appUpdateServiceFallbackMarker = 'app-update-service-fallback-paused'
 const appUpdateServiceFallbackGrace = 10 * 60 * 1000
 
 let serviceFallbackPausedForAppUpdate = false
+let serviceFallbackMaintenanceDepth = 0
 
 export interface ServiceFallbackPolicy {
   pausedForAppUpdate: boolean
@@ -47,7 +48,15 @@ export function isServiceFallbackPausedForAppUpdate(): boolean {
 }
 
 export function shouldSkipServiceUnavailableFallback(): boolean {
-  return isServiceFallbackPausedForAppUpdate()
+  return isServiceFallbackPausedForAppUpdate() || serviceFallbackMaintenanceDepth > 0
+}
+
+export function beginServiceFallbackMaintenance(): void {
+  serviceFallbackMaintenanceDepth++
+}
+
+export function endServiceFallbackMaintenance(): void {
+  serviceFallbackMaintenanceDepth = Math.max(0, serviceFallbackMaintenanceDepth - 1)
 }
 
 export function getServiceFallbackPolicy(): ServiceFallbackPolicy {
