@@ -6,11 +6,13 @@ import { mihomoCorePath, mihomoTestDir, mihomoWorkConfigPath } from '../utils/di
 import { createProfileCheckErrorMessage } from './profile-check-error'
 
 export async function checkProfile(): Promise<void> {
-  const { core = 'mihomo', diffWorkDir = false, safePaths = [] } = await getAppConfig()
-  const { current } = await getProfileConfig()
+  const [appConfig, profileConfig] = await Promise.all([getAppConfig(), getProfileConfig()])
+  const { core = 'mihomo', diffWorkDir = false, safePaths = [] } = appConfig
+  const { current } = profileConfig
   const corePath = mihomoCorePath(core)
   const execFilePromise = promisify(execFile)
   const env = {
+    ...process.env,
     SAFE_PATHS: safePaths.join(path.delimiter)
   }
   try {

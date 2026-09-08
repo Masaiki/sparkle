@@ -20,7 +20,7 @@ Sparkle Least 是 [Sparkle](https://github.com/xishang0128/sparkle) 的最小权
 
 安装、更新或卸载系统服务仍需要 UAC 授权；“Least”表示遵循最小权限原则，不表示完全不需要管理员权限。
 
-为支持从原版或旧 fork 版本覆盖升级，`SparkleService`、配置目录、URI scheme、应用 ID、可执行文件名和安装包文件名前缀暂时保持兼容。发行 tag 使用 `least-<version>` 格式，例如 `least-1.26.7`。
+为支持从原版或旧 fork 版本覆盖升级，`SparkleService`、配置目录、URI scheme、应用 ID、可执行文件名和安装包文件名前缀暂时保持兼容。发行 tag 使用 `least-<version>` 格式，例如 `least-1.26.8`。
 
 ## 特性
 

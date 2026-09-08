@@ -8,6 +8,7 @@ describe('service core launch profile', () => {
       createServiceCoreLaunchProfile({
         corePath: 'D:\\Tools\\Sparkle\\resources\\sidecar\\mihomo.exe',
         args: ['-d', 'D:\\Tools\\Sparkle\\data\\work'],
+        mode: 'sandbox',
         safePaths: ['D:\\Tools\\Sparkle\\data'],
         env: { SAFE_PATHS: 'D:\\Tools\\Sparkle\\data' },
         priority: 'PRIORITY_NORMAL',
@@ -19,6 +20,7 @@ describe('service core launch profile', () => {
         core_path: 'D:\\Tools\\Sparkle\\resources\\sidecar\\mihomo.exe',
         core_sig_path: 'D:\\Tools\\Sparkle\\resources\\sidecar\\mihomo.exe.sig',
         args: ['-d', 'D:\\Tools\\Sparkle\\data\\work'],
+        mode: 'sandbox',
         safe_paths: ['D:\\Tools\\Sparkle\\data'],
         env: { SAFE_PATHS: 'D:\\Tools\\Sparkle\\data' },
         mihomo_cpu_priority: 'PRIORITY_NORMAL',

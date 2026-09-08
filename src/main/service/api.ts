@@ -423,6 +423,7 @@ export interface ServiceCoreLaunchProfile {
   core_path?: string
   core_sig_path?: string
   args?: string[]
+  mode?: 'auto' | 'sandbox' | 'direct'
   safe_paths?: string[]
   env?: Record<string, string | undefined>
   mihomo_cpu_priority?: Priority
