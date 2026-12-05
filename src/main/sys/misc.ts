@@ -27,6 +27,8 @@ import {
   installServiceBinaryForCurrentInstall,
   removeServiceBinaryForCurrentInstall
 } from '../service/install-binary'
+import { parseServiceMaintenanceRequest } from '../service/maintenance-command'
+import { runWindowsServiceMaintenance } from '../service/maintenance-runner'
 
 const execFilePromise = promisify(execFile)
 
@@ -91,6 +93,13 @@ export function setupFirewallRulesForCurrentInstall(): void {
 export function runElevatedHelperCommandIfNeeded(): boolean {
   if (process.platform !== 'win32') {
     return false
+  }
+
+  const serviceMaintenance = parseServiceMaintenanceRequest(process.argv)
+  if (serviceMaintenance) {
+    runWindowsServiceMaintenance(serviceMaintenance)
+    app.exit(0)
+    return true
   }
 
   if (isSetupFirewallRulesCommand(process.argv)) {

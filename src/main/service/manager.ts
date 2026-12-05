@@ -6,7 +6,8 @@ import {
   getServiceAxios,
   ping,
   test,
-  ServiceAPIError
+  ServiceAPIError,
+  restartServiceApi
 } from './api'
 import { getAppConfig, patchAppConfig } from '../config/app'
 import { createServiceRemovalPatch } from '../core/core-permission-policy'
@@ -29,6 +30,7 @@ import {
   serviceControlPath,
   serviceInstallPath
 } from './install-binary'
+import { runWindowsServiceMaintenance } from './maintenance'
 
 let keyManager: KeyManager | null = null
 const execFilePromise = promisify(execFile)
@@ -244,13 +246,20 @@ export async function initService(): Promise<void> {
 
 export async function installService(): Promise<void> {
   try {
+    if (process.platform === 'win32') {
+      const currentKeyManager = await initKeyManager()
+      const secret = await ensurePersistedServiceAuth(currentKeyManager)
+      await runWindowsServiceMaintenance('install', { publicKey: secret.publicKey })
+      await waitForServiceReady()
+      clearServiceUnavailableIncident()
+      return
+    }
+
     await ensureServiceBinaryInstalled()
     const execPath = serviceInstallPath()
     await execWithElevation(execPath, ['service', 'install'])
   } catch (error) {
-    if (isUserCancelledError(error)) {
-      throw new UserCancelledError()
-    }
+    if (isUserCancelledError(error)) throw new UserCancelledError()
     throw new Error(`服务安装失败：${serviceCommandErrorMessage(error)}`)
   }
 }
@@ -278,55 +287,37 @@ interface UninstallServiceOptions {
 }
 
 export async function uninstallService(options: UninstallServiceOptions = {}): Promise<void> {
-  const execPath = serviceControlPath()
-
   try {
-    await execWithElevation(execPath, ['service', 'uninstall'])
-  } catch (error) {
-    if (isUserCancelledError(error)) {
-      throw new UserCancelledError()
+    if (process.platform === 'win32') {
+      await runWindowsServiceMaintenance('uninstall')
+    } else {
+      const execPath = serviceControlPath()
+      await execWithElevation(execPath, ['service', 'uninstall'])
+      await removeInstalledServiceBinary()
     }
+  } catch (error) {
+    if (isUserCancelledError(error)) throw new UserCancelledError()
     throw new Error(`服务卸载失败：${serviceCommandErrorMessage(error)}`)
   }
 
-  let modeSwitchError: unknown
   if (!options.preserveServiceModes) {
-    try {
-      await switchAwayFromServiceModes()
-    } catch (error) {
-      modeSwitchError = error
-    }
-  }
-
-  let cleanupError: unknown
-  try {
-    await removeInstalledServiceBinary()
-  } catch (error) {
-    cleanupError = error
-  }
-
-  if (modeSwitchError && cleanupError) {
-    throw new Error(
-      `服务已卸载，但切换非服务模式和清理安装文件均失败：${serviceCommandErrorMessage(modeSwitchError)}；${serviceCommandErrorMessage(cleanupError)}`
-    )
-  }
-  if (modeSwitchError) {
-    throw new Error(
-      `服务已卸载，但切换到非服务模式失败：${serviceCommandErrorMessage(modeSwitchError)}`
-    )
-  }
-  if (cleanupError) {
-    throw new Error(
-      `服务已卸载，但清理服务安装文件失败：${serviceCommandErrorMessage(cleanupError)}`
-    )
+    await switchAwayFromServiceModes()
   }
 }
 
 export async function reinstallService(): Promise<void> {
+  if (process.platform === 'win32') {
+    const currentKeyManager = await initKeyManager()
+    const secret = await ensurePersistedServiceAuth(currentKeyManager)
+    await runWindowsServiceMaintenance('update', { publicKey: secret.publicKey })
+    await waitForServiceReady()
+    clearServiceUnavailableIncident()
+    return
+  }
+
   if ((await serviceStatus()) !== 'not-installed') {
     await uninstallService({ preserveServiceModes: true })
   }
-
   await installService()
   await initService()
   clearServiceUnavailableIncident()
@@ -362,11 +353,24 @@ export async function restartService(): Promise<void> {
   const execPath = serviceControlPath()
 
   try {
+    if (process.platform === 'win32') {
+      const status = await serviceStatus()
+      if (status === 'running') {
+        try {
+          await restartServiceApi()
+          await waitForServiceReady()
+          return
+        } catch {
+          // Fall back to one elevated CLI operation below.
+        }
+      }
+      await execWithElevation(execPath, ['service', status === 'stopped' ? 'start' : 'restart'])
+      await waitForServiceReady()
+      return
+    }
     await execWithElevation(execPath, ['service', 'restart'])
   } catch (error) {
-    if (isUserCancelledError(error)) {
-      throw new UserCancelledError()
-    }
+    if (isUserCancelledError(error)) throw new UserCancelledError()
     throw new Error(`服务重启失败：${serviceCommandErrorMessage(error)}`)
   }
 }
