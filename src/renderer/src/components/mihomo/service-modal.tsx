@@ -8,6 +8,7 @@ import ConfirmModal from '../base/base-confirm'
 interface Props {
   onChange: (open: boolean) => void
   onInit: () => Promise<void>
+  onResetAuth: () => Promise<void>
   onInstall: () => Promise<void>
   onUninstall: () => Promise<void>
   onReinstall: () => Promise<void>
@@ -38,7 +39,8 @@ async function readServiceStatus(): Promise<ServiceStatusType> {
 }
 
 const ServiceModal: React.FC<Props> = (props) => {
-  const { onChange, onInit, onInstall, onUninstall, onReinstall, onStart, onRestart } = props
+  const { onChange, onInit, onResetAuth, onInstall, onUninstall, onReinstall, onStart, onRestart } =
+    props
   const [loading, setLoading] = useState(false)
   const [confirmUninstall, setConfirmUninstall] = useState(false)
   const [status, setStatus] = useState<ServiceStatusType | null>(null)
@@ -253,7 +255,7 @@ const ServiceModal: React.FC<Props> = (props) => {
                   onPress={() => handleAction(onInstall)}
                   isLoading={loading}
                 >
-                  安装服务
+                  安装并认证
                 </Button>
               ) : (
                 <>
@@ -261,10 +263,16 @@ const ServiceModal: React.FC<Props> = (props) => {
                     size="sm"
                     color="primary"
                     variant="flat"
-                    onPress={() => handleAction(onInit)}
+                    onPress={() =>
+                      handleAction(connectionStatus === 'connected' ? onResetAuth : onInit)
+                    }
                     isLoading={loading}
                   >
-                    {status === 'need-init' ? '初始化' : '重置认证'}
+                    {status === 'need-init'
+                      ? '认证'
+                      : connectionStatus === 'connected'
+                        ? '重置认证'
+                        : '修复认证'}
                   </Button>
                   <Button
                     size="sm"

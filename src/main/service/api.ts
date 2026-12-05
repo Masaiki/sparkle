@@ -796,6 +796,11 @@ export const restartServiceApi = async (): Promise<Record<string, unknown>> => {
   return await instance.post('/service/restart')
 }
 
+export const rotateServiceAuth = async (publicKey: string): Promise<Record<string, unknown>> => {
+  const instance = getServiceAxios()
+  return await instance.post('/auth/rotate', { public_key: publicKey })
+}
+
 export const setPac = async (
   url: string,
   device?: string,

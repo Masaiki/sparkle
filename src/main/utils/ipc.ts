@@ -90,6 +90,7 @@ import {
   startService,
   stopService,
   initService,
+  resetServiceAuth,
   testServiceConnection,
   restartService
 } from '../service/manager'
@@ -341,6 +342,7 @@ export function registerIpcMainHandlers(): void {
   ipcMain.handle('serviceStatus', () => ipcErrorWrapper(serviceStatus)())
   ipcMain.handle('testServiceConnection', () => ipcErrorWrapper(testServiceConnection)())
   ipcMain.handle('initService', () => ipcErrorWrapper(initService)())
+  ipcMain.handle('resetServiceAuth', () => ipcErrorWrapper(resetServiceAuth)())
   ipcMain.handle('installService', () => ipcErrorWrapper(installService)())
   ipcMain.handle('uninstallService', () => ipcErrorWrapper(uninstallServiceForApp)())
   ipcMain.handle('reinstallService', () => ipcErrorWrapper(reinstallServiceForApp)())

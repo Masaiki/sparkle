@@ -22,6 +22,7 @@ import {
   reinstallService,
   startService,
   initService,
+  resetServiceAuth,
   restartService
 } from '@renderer/utils/ipc'
 import React, { useState, useEffect } from 'react'
@@ -170,9 +171,13 @@ const Mihomo: React.FC = () => {
             await initService()
             notify('服务初始化成功')
           }}
+          onResetAuth={async () => {
+            await resetServiceAuth()
+            notify('服务认证密钥已重置')
+          }}
           onInstall={async () => {
             await installService()
-            notify('服务安装成功')
+            notify('服务安装并认证成功')
           }}
           onUninstall={async () => {
             await uninstallService()

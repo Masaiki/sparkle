@@ -7,7 +7,8 @@ import {
   ping,
   test,
   ServiceAPIError,
-  restartServiceApi
+  restartServiceApi,
+  rotateServiceAuth
 } from './api'
 import { getAppConfig, patchAppConfig } from '../config/app'
 import { createServiceRemovalPatch } from '../core/core-permission-policy'
@@ -242,6 +243,31 @@ export async function initService(): Promise<void> {
   }
 
   await waitForServiceReady()
+}
+
+export async function resetServiceAuth(): Promise<void> {
+  const currentKeyManager = await initKeyManager()
+  const previousSecret = await ensurePersistedServiceAuth(currentKeyManager)
+  const candidate = new KeyManager()
+  const nextSecret = candidate.generateKeyPair()
+
+  try {
+    await rotateServiceAuth(nextSecret.publicKey)
+  } catch {
+    await initService()
+    return
+  }
+
+  try {
+    await saveServiceAuthSecret(nextSecret)
+    applyServiceAuthSecret(currentKeyManager, nextSecret)
+    clearServiceUnavailableIncident()
+  } catch (error) {
+    applyServiceAuthSecret(currentKeyManager, previousSecret)
+    throw new Error(
+      `服务端认证已轮换，但本地密钥保存失败，请执行认证修复：${serviceCommandErrorMessage(error)}`
+    )
+  }
 }
 
 export async function installService(): Promise<void> {

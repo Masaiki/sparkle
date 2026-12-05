@@ -309,6 +309,10 @@ export async function initService(): Promise<void> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('initService'))
 }
 
+export async function resetServiceAuth(): Promise<void> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('resetServiceAuth'))
+}
+
 export async function installService(): Promise<void> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('installService'))
 }
