@@ -62,9 +62,10 @@ export function parseServiceMaintenanceRequest(
   const authorizedSid = singleArgValue(values, serviceMaintenanceSidArg)
   const publicKey = singleArgValue(values, serviceMaintenancePublicKeyArg)
   if (action === 'uninstall') {
-    if (authorizedSid || publicKey) {
+    if (authorizedSid !== undefined || publicKey !== undefined) {
       throw new Error('卸载操作不接受认证参数')
     }
+    return { action, operationId }
   } else {
     if (!authorizedSid || !sidPattern.test(authorizedSid)) {
       throw new Error('服务维护 SID 无效')

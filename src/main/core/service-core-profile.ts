@@ -6,6 +6,8 @@ interface CreateServiceCoreLaunchProfileOptions {
   args: string[]
   mode: ServiceCoreLaunchProfile['mode']
   safePaths: string[]
+  cpuAffinity?: number[]
+  skipHardening?: boolean
   env: Record<string, string | undefined>
   priority: ServiceCoreLaunchProfile['mihomo_cpu_priority']
   logPath: string
@@ -22,6 +24,8 @@ export function createServiceCoreLaunchProfile(
     args: options.args,
     mode: options.mode,
     safe_paths: options.safePaths,
+    ...(options.cpuAffinity !== undefined && { cpu_affinity: options.cpuAffinity }),
+    ...(options.skipHardening !== undefined && { skip_hardening: options.skipHardening }),
     env: options.env,
     mihomo_cpu_priority: options.priority,
     log_path: options.logPath,

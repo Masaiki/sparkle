@@ -4,6 +4,8 @@ import {
   clearServiceUnavailableIncident,
   initServiceAPI,
   getServiceAxios,
+  getCoreStatus,
+  restartCore as restartServiceCore,
   ping,
   test,
   ServiceAPIError,
@@ -377,24 +379,41 @@ export async function stopService(): Promise<void> {
 
 export async function restartService(): Promise<void> {
   const execPath = serviceControlPath()
+  const { corePermissionMode } = await getAppConfig()
+  const restartManagedCore =
+    corePermissionMode === 'service' &&
+    (await getCoreStatus().then(
+      () => true,
+      () => false
+    ))
 
   try {
     if (process.platform === 'win32') {
       const status = await serviceStatus()
+      let restartedViaApi = false
       if (status === 'running') {
         try {
           await restartServiceApi()
           await waitForServiceReady()
-          return
+          restartedViaApi = true
         } catch {
           // Fall back to one elevated CLI operation below.
         }
       }
-      await execWithElevation(execPath, ['service', status === 'stopped' ? 'start' : 'restart'])
-      await waitForServiceReady()
+      if (!restartedViaApi) {
+        await execWithElevation(execPath, ['service', status === 'stopped' ? 'start' : 'restart'])
+        await waitForServiceReady()
+      }
+      // The Windows service API accepts restart asynchronously. Core recovery
+      // runs when the service event stream reconnects.
       return
     }
+
     await execWithElevation(execPath, ['service', 'restart'])
+    if (restartManagedCore) {
+      await waitForServiceReady()
+      await restartServiceCore()
+    }
   } catch (error) {
     if (isUserCancelledError(error)) throw new UserCancelledError()
     throw new Error(`服务重启失败：${serviceCommandErrorMessage(error)}`)

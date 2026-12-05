@@ -1,4 +1,5 @@
-import { Button, Select, SelectItem, Switch, Tab, Tabs } from '@heroui/react'
+import { Button, Spinner, Select, Switch, Tabs, ListBox } from '@heroui/react'
+
 import BasePage from '@renderer/components/base/base-page'
 import SettingCard from '@renderer/components/base/base-setting-card'
 import SettingItem from '@renderer/components/base/base-setting-item'
@@ -25,42 +26,38 @@ import {
   resetServiceAuth,
   restartService
 } from '@renderer/utils/ipc'
-import React, { useState, useEffect } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useHref, useLocation } from 'react-router-dom'
 import ControllerSetting from '@renderer/components/mihomo/controller-setting'
 import EnvSetting from '@renderer/components/mihomo/env-setting'
 import AdvancedSetting from '@renderer/components/mihomo/advanced-settings'
 import LogSetting from '@renderer/components/mihomo/log-setting'
 import { notify } from '@renderer/utils/notification'
+import { systemCoreOnlyBuild } from '../../../shared/build-flags'
 
-let systemCorePathsCache: string[] | null = null
-let cachePromise: Promise<string[]> | null = null
+type SystemCorePathsResult = { paths: string[] } | { error: unknown }
+type CoreChange =
+  | { phase: 'discovering'; from: AppConfig['core']; to: 'system' }
+  | { phase: 'saving'; to: AppConfig['core'] }
 
-const getSystemCorePaths = async (): Promise<string[]> => {
-  if (systemCorePathsCache !== null) return systemCorePathsCache
-  if (cachePromise !== null) return cachePromise
+let discoveryInFlight: Promise<string[]> | undefined
+let coreSaveInFlight: Promise<void> | undefined
 
-  cachePromise = findSystemMihomo()
-    .then((paths) => {
-      systemCorePathsCache = paths
-      cachePromise = null
-      return paths
-    })
-    .catch(() => {
-      cachePromise = null
-      return []
-    })
-
-  return cachePromise
+function discoverSystemCorePaths(): Promise<string[]> {
+  discoveryInFlight ??= findSystemMihomo().finally(() => {
+    discoveryInFlight = undefined
+  })
+  return discoveryInFlight
 }
 
-getSystemCorePaths().catch(() => {})
-
 const Mihomo: React.FC = () => {
+  const routeHash = useHref(useLocation())
   const { appConfig, patchAppConfig } = useAppConfig()
   const {
     core = 'mihomo',
     corePermissionMode = 'elevated',
     serviceRunMode = 'auto',
+    serviceCpuAffinity = [],
     coreStartupMode = 'post-up',
     mihomoCpuPriority = 'PRIORITY_NORMAL'
   } = appConfig || {}
@@ -70,26 +67,78 @@ const Mihomo: React.FC = () => {
   const [upgrading, setUpgrading] = useState(false)
   const [showPermissionModal, setShowPermissionModal] = useState(false)
   const [showServiceModal, setShowServiceModal] = useState(false)
-  const [systemCorePaths, setSystemCorePaths] = useState<string[]>(systemCorePathsCache || [])
-  const [loadingPaths, setLoadingPaths] = useState(systemCorePathsCache === null)
+  const [pathResult, setPathResult] = useState<SystemCorePathsResult>()
+  const pathSnapshot = useRef<Promise<SystemCorePathsResult> | undefined>(undefined)
+  const [coreChange, setCoreChange] = useState<CoreChange>()
+  const [isWaitingForCoreSave, setIsWaitingForCoreSave] = useState(false)
+  const currentChange = useRef<CoreChange | undefined>(undefined)
+  const currentPage = useRef<{ appConfig: AppConfig | undefined } | undefined>(undefined)
+  const hasConfig = appConfig !== undefined
+  const systemCorePaths = pathResult && 'paths' in pathResult ? pathResult.paths : []
+  const isSavingCore = coreChange?.phase === 'saving' || isWaitingForCoreSave
+
+  const updateCoreChange = useCallback((change?: CoreChange): void => {
+    currentChange.current = change
+    setCoreChange(change)
+  }, [])
+
+  useLayoutEffect(() => {
+    currentPage.current = { appConfig }
+    const change = currentChange.current
+    if (change?.phase === 'discovering' && (!appConfig || change.from !== core)) {
+      updateCoreChange()
+    }
+    return () => {
+      currentPage.current = undefined
+    }
+  }, [appConfig, core, updateCoreChange])
+
+  useLayoutEffect(() => {
+    const save = coreSaveInFlight
+    setIsWaitingForCoreSave(Boolean(save))
+    if (!save) return
+
+    let isActive = true
+    const finishWaiting = (): void => {
+      if (isActive) setIsWaitingForCoreSave(false)
+    }
+    void save.then(finishWaiting, finishWaiting)
+    return () => {
+      isActive = false
+    }
+  }, [])
+
+  const loadSystemCorePaths = useCallback((): Promise<SystemCorePathsResult> => {
+    if (pathSnapshot.current) return pathSnapshot.current
+
+    setPathResult(undefined)
+    pathSnapshot.current = discoverSystemCorePaths()
+      .then<SystemCorePathsResult, SystemCorePathsResult>(
+        (paths) => ({ paths }),
+        (error) => ({ error })
+      )
+      .then((result) => {
+        if ('error' in result) pathSnapshot.current = undefined
+        if (currentPage.current) setPathResult(result)
+        return result
+      })
+    return pathSnapshot.current
+  }, [])
 
   useEffect(() => {
-    if (systemCorePathsCache !== null) return
-
-    getSystemCorePaths()
-      .then(setSystemCorePaths)
-      .catch(() => {})
-      .finally(() => setLoadingPaths(false))
-  }, [])
+    if (hasConfig && core === 'system' && window.location.hash === routeHash) {
+      void loadSystemCorePaths()
+    }
+  }, [hasConfig, core, loadSystemCorePaths, routeHash])
 
   const onChangeNeedRestart = async (patch: Partial<MihomoConfig>): Promise<void> => {
     await patchControledMihomoConfig(patch)
     await restartCore()
   }
 
-  const handleConfigChangeWithRestart = async (key: string, value: unknown): Promise<void> => {
+  const handleConfigChangeWithRestart = async (patch: Partial<AppConfig>): Promise<void> => {
     try {
-      await patchAppConfig({ [key]: value })
+      if (!(await patchAppConfig(patch))) return
       await restartCore()
       PubSub.publish('mihomo-core-changed')
     } catch (e) {
@@ -113,22 +162,71 @@ const Mihomo: React.FC = () => {
     }
   }
 
-  const handleCoreChange = async (newCore: 'mihomo' | 'mihomo-alpha' | 'system'): Promise<void> => {
-    if (newCore === 'system') {
-      const paths = await getSystemCorePaths()
-
-      if (paths.length === 0) {
-        notify('未找到系统内核', {
-          body: '系统中未找到可用的 mihomo 或 clash 内核，已自动切换回内置内核'
-        })
-        return
-      }
-
-      if (!appConfig?.systemCorePath || !paths.includes(appConfig.systemCorePath)) {
-        await patchAppConfig({ systemCorePath: paths[0] })
-      }
+  const saveCoreChange = async (
+    to: AppConfig['core'],
+    patch: Partial<AppConfig>
+  ): Promise<void> => {
+    if (coreSaveInFlight) {
+      updateCoreChange()
+      return
     }
-    handleConfigChangeWithRestart('core', newCore)
+
+    updateCoreChange({ phase: 'saving', to })
+    coreSaveInFlight = handleConfigChangeWithRestart(patch)
+    try {
+      await coreSaveInFlight
+    } finally {
+      coreSaveInFlight = undefined
+      if (currentPage.current) updateCoreChange()
+    }
+  }
+
+  const handleCoreChange = async (newCore: AppConfig['core']): Promise<void> => {
+    if (!appConfig || coreSaveInFlight || window.location.hash !== routeHash) return
+    if (newCore === core) {
+      updateCoreChange()
+      return
+    }
+    if (newCore !== 'system') {
+      await saveCoreChange(newCore, { core: newCore })
+      return
+    }
+    if (currentChange.current?.phase === 'discovering') return
+
+    const change: CoreChange = { phase: 'discovering', from: core, to: 'system' }
+    currentChange.current = change
+    setCoreChange(change)
+    const result = await loadSystemCorePaths()
+    const config = currentPage.current?.appConfig
+    if (currentChange.current !== change || !config) return
+    if (window.location.hash !== routeHash) {
+      updateCoreChange()
+      return
+    }
+    if ('error' in result) {
+      updateCoreChange()
+      notify('查找系统内核失败', { body: String(result.error), variant: 'danger' })
+      return
+    }
+
+    const [firstPath] = result.paths
+    if (!firstPath) {
+      updateCoreChange()
+      notify('未找到系统内核', { body: '系统中未找到可用的 mihomo 或 clash 内核' })
+      return
+    }
+
+    const { systemCorePath } = config
+    const patch: Partial<AppConfig> = { core: 'system' }
+    if (!systemCorePath || !result.paths.includes(systemCorePath)) patch.systemCorePath = firstPath
+    await saveCoreChange('system', patch)
+  }
+
+  const handleSystemCorePathChange = async (selectedPath: string): Promise<void> => {
+    if (coreSaveInFlight || window.location.hash !== routeHash) return
+    if (!systemCorePaths.includes(selectedPath)) return
+    if (selectedPath === appConfig?.systemCorePath) return
+    await saveCoreChange('system', { systemCorePath: selectedPath })
   }
 
   const handlePermissionModeChange = async (key: string): Promise<void> => {
@@ -144,7 +242,7 @@ const Mihomo: React.FC = () => {
 
   return (
     <BasePage title="内核设置" contentClassName="no-scrollbar">
-      {showPermissionModal && (
+      {!systemCoreOnlyBuild && showPermissionModal && (
         <PermissionModal
           onChange={setShowPermissionModal}
           onRevoke={async () => {
@@ -167,6 +265,12 @@ const Mihomo: React.FC = () => {
       {showServiceModal && (
         <ServiceModal
           onChange={setShowServiceModal}
+          serviceRunMode={serviceRunMode}
+          onRunModeChange={(mode) => handleConfigChangeWithRestart({ serviceRunMode: mode })}
+          serviceCpuAffinity={serviceCpuAffinity}
+          onCpuAffinityChange={async (value) => {
+            await patchAppConfig({ serviceCpuAffinity: value })
+          }}
           onInit={async () => {
             await initService()
             notify('服务初始化成功')
@@ -177,7 +281,7 @@ const Mihomo: React.FC = () => {
           }}
           onInstall={async () => {
             await installService()
-            notify('服务安装并认证成功')
+            notify(platform === 'win32' ? '服务安装并认证成功' : '服务安装成功')
           }}
           onUninstall={async () => {
             await uninstallService()
@@ -198,66 +302,101 @@ const Mihomo: React.FC = () => {
         />
       )}
       <SettingCard>
-        <SettingItem
-          compatKey="legacy"
-          title="内核版本"
-          actions={
-            core === 'mihomo' || core === 'mihomo-alpha' ? (
-              <Button
-                size="sm"
-                isIconOnly
-                variant="light"
-                isLoading={upgrading}
-                onPress={handleCoreUpgrade}
-              >
-                <IoMdCloudDownload className="text-lg" />
-              </Button>
-            ) : null
-          }
-          divider
-        >
-          <Select
-            aria-label="内核版本"
-            classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
-            className="w-37.5"
-            size="sm"
-            selectedKeys={new Set([core])}
-            disallowEmptySelection={true}
-            onSelectionChange={(v) =>
-              handleCoreChange(v.currentKey as 'mihomo' | 'mihomo-alpha' | 'system')
+        {systemCoreOnlyBuild ? null : (
+          <SettingItem
+            compatKey="legacy"
+            title="内核版本"
+            actions={
+              core === 'mihomo' || core === 'mihomo-alpha' ? (
+                <Button
+                  size="sm"
+                  isIconOnly
+                  onPress={handleCoreUpgrade}
+                  variant="ghost"
+                  data-color="default"
+                  isPending={upgrading}
+                  isDisabled={upgrading}
+                >
+                  {upgrading ? (
+                    <Spinner size="sm" color="current" />
+                  ) : (
+                    <IoMdCloudDownload className="text-lg" />
+                  )}
+                </Button>
+              ) : null
             }
+            divider
           >
-            <SelectItem key="mihomo">内置稳定版</SelectItem>
-            <SelectItem key="mihomo-alpha">内置预览版</SelectItem>
-            <SelectItem key="system">使用系统内核</SelectItem>
-          </Select>
-        </SettingItem>
+            <Select
+              aria-label="内核版本"
+              className={['w-37.5'].filter(Boolean).join(' ')}
+              data-size="sm"
+              isDisabled={!hasConfig || isSavingCore}
+              value={coreChange?.to ?? core}
+              onChange={(value) => {
+                if (value === 'mihomo' || value === 'mihomo-alpha' || value === 'system') {
+                  void handleCoreChange(value)
+                }
+              }}
+            >
+              <Select.Trigger className="data-[hover=true]:bg-default-200">
+                <Select.Value>
+                  {coreChange?.phase === 'discovering' ? '正在查找系统内核...' : undefined}
+                </Select.Value>
+                <Select.Indicator />
+              </Select.Trigger>
+              <Select.Popover placement="bottom" shouldFlip containerPadding={56}>
+                <ListBox>
+                  <ListBox.Item key="mihomo" id="mihomo" textValue="内置稳定版">
+                    内置稳定版
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                  <ListBox.Item key="mihomo-alpha" id="mihomo-alpha" textValue="内置预览版">
+                    内置预览版
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                  <ListBox.Item key="system" id="system" textValue="使用系统内核">
+                    使用系统内核
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                </ListBox>
+              </Select.Popover>
+            </Select>
+          </SettingItem>
+        )}
         {core === 'system' && (
           <SettingItem compatKey="legacy" title="系统内核路径选择" divider>
             <Select
               aria-label="系统内核路径"
-              classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
-              className="w-87.5"
-              size="sm"
-              selectedKeys={new Set([appConfig?.systemCorePath || ''])}
-              disallowEmptySelection={systemCorePaths.length > 0}
-              isDisabled={loadingPaths}
-              onSelectionChange={(v) => {
-                const selectedPath = v.currentKey as string
-                if (selectedPath) handleConfigChangeWithRestart('systemCorePath', selectedPath)
+              isDisabled={isSavingCore || systemCorePaths.length === 0}
+              className={['w-87.5'].filter(Boolean).join(' ')}
+              data-size="sm"
+              value={appConfig?.systemCorePath ?? null}
+              onChange={(value) => {
+                if (typeof value === 'string') void handleSystemCorePathChange(value)
               }}
             >
-              {loadingPaths ? (
-                <SelectItem key="">正在查找系统内核...</SelectItem>
-              ) : systemCorePaths.length > 0 ? (
-                systemCorePaths.map((path) => <SelectItem key={path}>{path}</SelectItem>)
-              ) : (
-                <SelectItem key="">未找到系统内核</SelectItem>
-              )}
+              <Select.Trigger className="data-[hover=true]:bg-default-200">
+                <Select.Value />
+                <Select.Indicator />
+              </Select.Trigger>
+              <Select.Popover placement="bottom" shouldFlip containerPadding={56}>
+                <ListBox>
+                  {systemCorePaths.map((path) => (
+                    <ListBox.Item key={path} id={path} textValue={path}>
+                      {path}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
             </Select>
-            {!loadingPaths && systemCorePaths.length === 0 && (
+            {!pathResult && <div className="mt-2 text-sm">正在查找系统内核...</div>}
+            {pathResult && systemCorePaths.length === 0 && (
               <div className="mt-2 text-sm text-warning">
-                未在系统中找到 mihomo 或 clash 内核，请安装后重试
+                {'error' in pathResult
+                  ? '查找系统内核失败，请重新打开内核设置后重试'
+                  : '未在系统中找到 mihomo 或 clash 内核，请安装后重试'}
               </div>
             )}
           </SettingItem>
@@ -265,15 +404,13 @@ const Mihomo: React.FC = () => {
         <SettingItem compatKey="legacy" title="内核进程优先级" divider>
           <Select
             aria-label="内核进程优先级"
-            classNames={{ trigger: 'data-[hover=true]:bg-default-200' }}
-            className="w-37.5"
-            size="sm"
-            selectedKeys={new Set([mihomoCpuPriority])}
-            disallowEmptySelection={true}
-            onSelectionChange={async (v) => {
+            className={['w-37.5'].filter(Boolean).join(' ')}
+            data-size="sm"
+            value={mihomoCpuPriority ?? null}
+            onChange={async (v) => {
               try {
                 await patchAppConfig({
-                  mihomoCpuPriority: v.currentKey as Priority
+                  mihomoCpuPriority: v as Priority
                 })
                 await restartCore()
               } catch (e) {
@@ -281,59 +418,113 @@ const Mihomo: React.FC = () => {
               }
             }}
           >
-            <SelectItem key="PRIORITY_HIGHEST">实时</SelectItem>
-            <SelectItem key="PRIORITY_HIGH">高</SelectItem>
-            <SelectItem key="PRIORITY_ABOVE_NORMAL">高于正常</SelectItem>
-            <SelectItem key="PRIORITY_NORMAL">正常</SelectItem>
-            <SelectItem key="PRIORITY_BELOW_NORMAL">低于正常</SelectItem>
-            <SelectItem key="PRIORITY_LOW">低</SelectItem>
+            <Select.Trigger className="data-[hover=true]:bg-default-200">
+              <Select.Value />
+              <Select.Indicator />
+            </Select.Trigger>
+            <Select.Popover placement="bottom" shouldFlip containerPadding={56}>
+              <ListBox>
+                <ListBox.Item key="PRIORITY_HIGHEST" id="PRIORITY_HIGHEST" textValue="实时">
+                  实时
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+                <ListBox.Item key="PRIORITY_HIGH" id="PRIORITY_HIGH" textValue="高">
+                  高<ListBox.ItemIndicator />
+                </ListBox.Item>
+                <ListBox.Item
+                  key="PRIORITY_ABOVE_NORMAL"
+                  id="PRIORITY_ABOVE_NORMAL"
+                  textValue="高于正常"
+                >
+                  高于正常
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+                <ListBox.Item key="PRIORITY_NORMAL" id="PRIORITY_NORMAL" textValue="正常">
+                  正常
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+                <ListBox.Item
+                  key="PRIORITY_BELOW_NORMAL"
+                  id="PRIORITY_BELOW_NORMAL"
+                  textValue="低于正常"
+                >
+                  低于正常
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+                <ListBox.Item key="PRIORITY_LOW" id="PRIORITY_LOW" textValue="低">
+                  低<ListBox.ItemIndicator />
+                </ListBox.Item>
+              </ListBox>
+            </Select.Popover>
           </Select>
         </SettingItem>
         <SettingItem compatKey="legacy" title="运行模式" divider>
           <Tabs
-            size="sm"
-            color="primary"
             selectedKey={corePermissionMode}
             onSelectionChange={(key) => handlePermissionModeChange(key as string)}
+            data-color="primary"
+            data-size="sm"
+            data-full-width={false}
           >
-            <Tab key="elevated" title="直接运行" />
-            <Tab key="service" title="系统服务" />
+            <Tabs.ListContainer>
+              <Tabs.List aria-label="选项">
+                <Tabs.Tab key="elevated" id="elevated">
+                  直接运行
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+                <Tabs.Tab key="service" id="service">
+                  系统服务
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+              </Tabs.List>
+            </Tabs.ListContainer>
           </Tabs>
         </SettingItem>
-        {platform === 'linux' && corePermissionMode === 'service' && (
-          <SettingItem compatKey="legacy" title="服务核心运行方式" divider>
-            <Tabs
-              size="sm"
-              color="primary"
-              selectedKey={serviceRunMode}
-              onSelectionChange={(key) => handleConfigChangeWithRestart('serviceRunMode', key)}
-            >
-              <Tab key="auto" title="自动" />
-              <Tab key="sandbox" title="沙盒" />
-              <Tab key="direct" title="直接启动" />
-            </Tabs>
-          </SettingItem>
-        )}
         {corePermissionMode !== 'service' && (
           <SettingItem compatKey="legacy" title="启动检测方式" divider>
             <Tabs
-              size="sm"
-              color="primary"
               selectedKey={coreStartupMode}
-              onSelectionChange={(key) => handleConfigChangeWithRestart('coreStartupMode', key)}
+              onSelectionChange={(key) =>
+                handleConfigChangeWithRestart({ coreStartupMode: key as 'post-up' | 'log' })
+              }
+              data-color="primary"
+              data-size="sm"
+              data-full-width={false}
             >
-              <Tab key="post-up" title="Post Up" />
-              <Tab key="log" title="日志解析" />
+              <Tabs.ListContainer>
+                <Tabs.List aria-label="选项">
+                  <Tabs.Tab key="post-up" id="post-up">
+                    Post Up
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
+                  <Tabs.Tab key="log" id="log">
+                    日志解析
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
+                </Tabs.List>
+              </Tabs.ListContainer>
             </Tabs>
           </SettingItem>
         )}
-        <SettingItem compatKey="legacy" title="启动提权" divider>
-          <Button size="sm" color="primary" onPress={() => setShowPermissionModal(true)}>
-            管理
-          </Button>
-        </SettingItem>
+        {!systemCoreOnlyBuild && (
+          <SettingItem compatKey="legacy" title="启动提权" divider>
+            <Button
+              size="sm"
+              onPress={() => setShowPermissionModal(true)}
+              variant="primary"
+              data-color="primary"
+            >
+              管理
+            </Button>
+          </SettingItem>
+        )}
         <SettingItem compatKey="legacy" title="服务状态" divider>
-          <Button size="sm" color="primary" onPress={() => setShowServiceModal(true)}>
+          <Button
+            size="sm"
+            onPress={() => setShowServiceModal(true)}
+            variant="primary"
+            data-color="primary"
+          >
             管理
           </Button>
         </SettingItem>
@@ -341,8 +532,15 @@ const Mihomo: React.FC = () => {
           <Switch
             size="sm"
             isSelected={ipv6}
-            onValueChange={(v) => onChangeNeedRestart({ ipv6: v })}
-          />
+            onChange={(v) => onChangeNeedRestart({ ipv6: v })}
+            aria-label="IPv6"
+          >
+            <Switch.Content>
+              <Switch.Control>
+                <Switch.Thumb />
+              </Switch.Control>
+            </Switch.Content>
+          </Switch>
         </SettingItem>
       </SettingCard>
       <PortSetting />
