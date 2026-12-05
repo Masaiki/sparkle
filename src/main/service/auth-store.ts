@@ -63,6 +63,7 @@ export async function saveServiceAuthSecret(secret: ServiceAuthSecret): Promise<
   const normalizedSecret = normalizeServiceAuthSecret(secret)
   const storePath = serviceAuthStorePath()
   const tempPath = `${storePath}.tmp`
+  const backupPath = `${storePath}.bak`
   const envelope: ServiceAuthEnvelope = {
     version: 2,
     storage: 'plain',
@@ -72,17 +73,20 @@ export async function saveServiceAuthSecret(secret: ServiceAuthSecret): Promise<
 
   await mkdir(dirname(storePath), { recursive: true })
 
+  let previousMoved = false
   try {
     await writeFile(tempPath, content, { encoding: 'utf-8', mode: 0o600 })
     if (existsSync(storePath) && process.platform === 'win32') {
-      await unlink(storePath)
+      await unlink(backupPath).catch(() => {})
+      await rename(storePath, backupPath)
+      previousMoved = true
     }
     await rename(tempPath, storePath)
+    if (previousMoved) await unlink(backupPath).catch(() => {})
   } catch (error) {
-    try {
-      await unlink(tempPath)
-    } catch {
-      // ignore
+    await unlink(tempPath).catch(() => {})
+    if (previousMoved && !existsSync(storePath)) {
+      await rename(backupPath, storePath).catch(() => {})
     }
     throw error
   }
